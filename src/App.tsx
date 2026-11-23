@@ -453,6 +453,9 @@ export default function App() {
   const [notice, setNotice] = useState("")
   const [personFilter, setPersonFilter] = useState("Todos")
   const [operationFilter, setOperationFilter] = useState("Tarefas")
+  const [focusedOperationTaskId, setFocusedOperationTaskId] = useState<
+    string | null
+  >(null)
   const [activationCredentials, setActivationCredentials] = useState<{
     fullName: string
     email: string
@@ -946,10 +949,15 @@ export default function App() {
           {tab === "home" && (
             <HomeScreen
               tasks={tasks}
+              operationTasks={operationTasks}
               properties={properties}
               dashboard={dashboard}
               trialEndsAt={user.trialEndsAt}
-              onToggleTask={toggleTask}
+              onOpenOperationTask={(id) => {
+                setFocusedOperationTaskId(id)
+                setOperationFilter("Tarefas")
+                setTab("operation")
+              }}
               onProperty={setSelectedProperty}
               onSeeOperation={() => setTab("operation")}
               onSeeProperties={() => setTab("properties")}
@@ -981,6 +989,8 @@ export default function App() {
               templates={checklistTemplates}
               filter={operationFilter}
               setFilter={setOperationFilter}
+              focusTaskId={focusedOperationTaskId}
+              onTaskFocused={() => setFocusedOperationTaskId(null)}
               onToggleTask={toggleTask}
               onAddChecklist={() => setShowAdd(true)}
               onAddTask={() => {
@@ -1183,28 +1193,40 @@ function PageHeader({
 
 function HomeScreen({
   tasks,
+  operationTasks,
   properties,
   dashboard,
   trialEndsAt,
-  onToggleTask,
+  onOpenOperationTask,
   onProperty,
   onSeeOperation,
   onSeeProperties,
   onOpenBilling,
 }: {
   tasks: Task[]
+  operationTasks: OperationTask[]
   properties: Property[]
   dashboard: Dashboard
   trialEndsAt?: string | null
-  onToggleTask: (id: string) => void
+  onOpenOperationTask: (id: string) => void
   onProperty: (property: Property) => void
   onSeeOperation: () => void
   onSeeProperties: () => void
   onOpenBilling: () => void
 }) {
   const [currentTime, setCurrentTime] = useState(Date.now())
-  const operationTasks = tasks.filter((task) => task.category === "operation")
-  const completed = operationTasks.filter((task) => task.done).length
+  const activeOperationTasksById = new Map<string, OperationTask>(
+    operationTasks
+      .filter((task) => isTaskPending(task.status))
+      .map((task) => [`operation:${task.id}`, task] as const),
+  )
+  const homeTasks = tasks.filter(
+    (task) =>
+      task.category === "operation" && activeOperationTasksById.has(task.id),
+  )
+  const completed = tasks.filter(
+    (task) => task.category === "operation" && task.done,
+  ).length
   const trialEndsAtTime = trialEndsAt ? Date.parse(trialEndsAt) : Number.NaN
   const trialDaysRemaining = Number.isFinite(trialEndsAtTime)
     ? Math.max(0, Math.ceil((trialEndsAtTime - currentTime) / 86_400_000))
@@ -1280,16 +1302,21 @@ function HomeScreen({
           onAction={onSeeOperation}
         />
         <div className="mt-3 space-y-2.5">
-          {operationTasks.map((task) => (
-            <TaskRow
-              key={task.id}
-              task={task}
-              onToggle={() => onToggleTask(task.id)}
-            />
-          ))}
-          {!operationTasks.length && (
+          {homeTasks.map((task) => {
+            const operationTask = activeOperationTasksById.get(task.id)
+            if (!operationTask) return null
+            return (
+              <TaskRow
+                key={task.id}
+                task={task}
+                status={operationTask.status}
+                onClick={() => onOpenOperationTask(operationTask.id)}
+              />
+            )
+          })}
+          {!homeTasks.length && (
             <p className="rounded-2xl border border-[#ebe9e1] bg-white p-4 text-xs font-semibold text-[#89918d]">
-              Nenhuma tarefa cadastrada.
+              Nenhuma tarefa para iniciar ou em andamento.
             </p>
           )}
         </div>
@@ -1357,7 +1384,15 @@ function SectionTitle({
   )
 }
 
-function TaskRow({ task, onToggle }: { task: Task; onToggle: () => void }) {
+function TaskRow({
+  task,
+  status,
+  onClick,
+}: {
+  task: Task
+  status: OperationTaskStatus
+  onClick: () => void
+}) {
   const tone: Record<string, string> = {
     orange: "bg-[#fdf0e6] text-[#dc704e]",
     green: "bg-[#e4f1e9] text-[#34705d]",
@@ -1365,7 +1400,8 @@ function TaskRow({ task, onToggle }: { task: Task; onToggle: () => void }) {
   }
   return (
     <button
-      onClick={onToggle}
+      type="button"
+      onClick={onClick}
       className={`group flex w-full items-center gap-3.5 rounded-[20px] border bg-white p-3 text-left transition-all active:scale-[.98] ${
         task.done ? "border-[#d9e7df] opacity-60" : "border-[#ebe9e1]"
       }`}
@@ -1388,13 +1424,14 @@ function TaskRow({ task, onToggle }: { task: Task; onToggle: () => void }) {
         </p>
       </div>
       <span
-        className={`flex h-6 w-6 items-center justify-center rounded-full border transition ${
-          task.done
-            ? "border-[#34705d] bg-[#34705d] text-white"
-            : "border-[#d7d9d3] text-transparent"
+        aria-label={`Status: ${status === "iniciar" ? "Iniciar" : "Em andamento"}`}
+        className={`flex h-6 w-6 items-center justify-center rounded-full border text-[10px] font-extrabold ${
+          status === "iniciar"
+            ? "border-[#dc704e] bg-[#fdf0e6] text-[#dc704e]"
+            : "border-[#34705d] bg-[#e4f1e9] text-[#34705d]"
         }`}
       >
-        <Icon name="check" size={13} />
+        {status === "iniciar" ? "I" : "E"}
       </span>
     </button>
   )
@@ -1546,6 +1583,8 @@ function OperationScreen({
   templates,
   filter,
   setFilter,
+  focusTaskId,
+  onTaskFocused,
   onToggleTask,
   onAddChecklist,
   onAddTask,
@@ -1563,6 +1602,8 @@ function OperationScreen({
   templates: ChecklistTemplate[]
   filter: string
   setFilter: (value: string) => void
+  focusTaskId: string | null
+  onTaskFocused: () => void
   onToggleTask: (id: string) => void
   onAddChecklist: () => void
   onAddTask: () => void
@@ -1583,20 +1624,26 @@ function OperationScreen({
 }) {
   const [addingTemplateId, setAddingTemplateId] = useState("")
   const [actionError, setActionError] = useState("")
-  const [focusTaskId, setFocusTaskId] = useState<string | null>(null)
+  const [internalFocusTaskId, setInternalFocusTaskId] = useState<string | null>(
+    null,
+  )
+  const [selectedHistoryTask, setSelectedHistoryTask] =
+    useState<OperationTask | null>(null)
   const [historyStatus, setHistoryStatus] = useState<
     OperationTaskStatus | "todos"
   >("todos")
 
   useEffect(() => {
-    if (filter !== "Tarefas" || !focusTaskId) return
-    const taskCard = document.getElementById(`operation-task-${focusTaskId}`)
+    const targetTaskId = focusTaskId ?? internalFocusTaskId
+    if (filter !== "Tarefas" || !targetTaskId) return
+    const taskCard = document.getElementById(`operation-task-${targetTaskId}`)
     if (taskCard) {
       taskCard.scrollIntoView({ behavior: "smooth", block: "center" })
       taskCard.focus({ preventScroll: true })
     }
-    setFocusTaskId(null)
-  }, [filter, focusTaskId])
+    onTaskFocused()
+    setInternalFocusTaskId(null)
+  }, [filter, focusTaskId, internalFocusTaskId, onTaskFocused])
 
   const historyTasks = tasks
     .filter(
@@ -1629,6 +1676,7 @@ function OperationScreen({
   }
 
   return (
+    <>
     <section className="px-5">
       <div className="mb-6 flex rounded-2xl bg-[#ebeae4] p-1">
         {["Tarefas", "Histórico", "Checklists"].map((item) => (
@@ -1727,9 +1775,12 @@ function OperationScreen({
                   (item) => item.value === task.status,
                 )
                 return (
-                  <article
+                  <button
                     key={task.id}
-                    className="rounded-[20px] border border-[#ebe9e1] bg-white p-4"
+                    type="button"
+                    onClick={() => setSelectedHistoryTask(task)}
+                    aria-label={`Ver detalhes da tarefa ${task.name}`}
+                    className="w-full rounded-[20px] border border-[#ebe9e1] bg-white p-4 text-left transition hover:border-[#cbd9ce] focus:outline-none focus:ring-2 focus:ring-[#34705d]"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <h3 className="text-sm font-extrabold text-[#20352f]">
@@ -1754,18 +1805,10 @@ function OperationScreen({
                           })
                         : "Não definida"}
                     </p>
-                    <button
-                      type="button"
-                      aria-label={`Abrir tarefa ${task.name}`}
-                      onClick={() => {
-                        setFocusTaskId(task.id)
-                        setFilter("Tarefas")
-                      }}
-                      className="mt-3 rounded-full border border-[#dfe2db] px-3 py-2 text-[10px] font-extrabold text-[#34705d] hover:bg-[#f7f8f4]"
-                    >
-                      Abrir tarefa
-                    </button>
-                  </article>
+                    <p className="mt-3 text-[10px] font-extrabold text-[#34705d]">
+                      Ver todos os dados
+                    </p>
+                  </button>
                 )
               })}
             {!historyTasks.length && (
@@ -1863,6 +1906,224 @@ function OperationScreen({
         </div>
       </>
     </section>
+    {selectedHistoryTask && (
+      <OperationTaskDetailsDialog
+        task={selectedHistoryTask}
+        onClose={() => setSelectedHistoryTask(null)}
+      />
+    )}
+    </>
+  )
+}
+
+function OperationTaskDetailsDialog({
+  task,
+  onClose,
+}: {
+  task: OperationTask
+  onClose: () => void
+}) {
+  const statusLabel =
+    operationTaskStatuses.find((status) => status.value === task.status)?.label ??
+    task.status
+  const checklistItemCount = task.checklists.reduce(
+    (total, checklist) => total + checklist.items.length,
+    0,
+  )
+
+  return (
+    <div
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-[#172321]/55 p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="history-task-title"
+        className="max-h-[90dvh] w-full max-w-[460px] overflow-y-auto rounded-[24px] bg-[#f8f7f2] p-5 shadow-2xl"
+      >
+        <header className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h2
+              id="history-task-title"
+              className="break-words text-lg font-extrabold text-[#173e37]"
+            >
+              {task.name}
+            </h2>
+            <span className="mt-2 inline-flex rounded-full bg-[#e7f0eb] px-3 py-1 text-[10px] font-extrabold text-[#34705d]">
+              {statusLabel}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar detalhes da tarefa"
+            className="shrink-0 rounded-xl border border-[#dfe2db] px-3 py-2 text-xs font-extrabold text-[#34705d]"
+          >
+            Fechar
+          </button>
+        </header>
+
+        <dl className="mt-5 grid grid-cols-1 gap-3 rounded-2xl bg-white p-4 text-xs">
+          <div>
+            <dt className="font-bold text-[#89938d]">Imóvel</dt>
+            <dd className="mt-1 font-extrabold text-[#20352f]">
+              {task.property_name}
+            </dd>
+          </div>
+          <div>
+            <dt className="font-bold text-[#89938d]">Executor</dt>
+            <dd className="mt-1 font-extrabold text-[#20352f]">
+              {task.executor_name} ·{" "}
+              {task.executor_type === "administrator"
+                ? "Administrador"
+                : "Prestador de serviços"}
+            </dd>
+          </div>
+          <div>
+            <dt className="font-bold text-[#89938d]">Período</dt>
+            <dd className="mt-1 font-extrabold text-[#20352f]">
+              {formatTaskSchedule(task.start_at, task.end_at)}
+            </dd>
+          </div>
+          {task.executor_type === "provider" && (
+            <div>
+              <dt className="font-bold text-[#89938d]">
+                Início pelo prestador
+              </dt>
+              <dd className="mt-1 font-extrabold text-[#20352f]">
+                {task.provider_started ? "Confirmado" : "Não confirmado"}
+              </dd>
+            </div>
+          )}
+        </dl>
+
+        <div className="mt-4 space-y-4">
+          <section className="rounded-2xl bg-white p-4">
+            <h3 className="text-xs font-extrabold text-[#34705d]">
+              Observação
+            </h3>
+            <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-[#596761]">
+              {task.observation || "Nenhuma observação registrada."}
+            </p>
+          </section>
+
+          {task.provider_observation && (
+            <section className="rounded-2xl bg-white p-4">
+              <h3 className="text-xs font-extrabold text-[#34705d]">
+                Retorno do prestador
+              </h3>
+              <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-[#596761]">
+                {task.provider_observation}
+              </p>
+            </section>
+          )}
+
+          <section className="rounded-2xl bg-white p-4">
+            <h3 className="text-xs font-extrabold text-[#34705d]">
+              Checklists · {task.checklists.length} listas · {checklistItemCount}{" "}
+              itens
+            </h3>
+            <div className="mt-3 space-y-4">
+              {task.checklists.map((checklist) => (
+                <div key={checklist.id}>
+                  <h4 className="text-xs font-extrabold text-[#42504a]">
+                    {checklist.title}
+                  </h4>
+                  {checklist.items.length ? (
+                    <ul className="mt-2 space-y-2">
+                      {checklist.items.map((item) => (
+                        <li
+                          key={item.id}
+                          className="rounded-xl bg-[#f7f8f4] p-3"
+                        >
+                          <p className="text-xs font-bold text-[#596761]">
+                            {item.done ? "Concluído" : "Pendente"} ·{" "}
+                            {item.title}
+                          </p>
+                          {item.description && (
+                            <p className="mt-1 text-[10px] leading-relaxed text-[#89938d]">
+                              {item.description}
+                            </p>
+                          )}
+                          {item.rule && (
+                            <p className="mt-1 text-[10px] leading-relaxed text-[#89938d]">
+                              Regra: {item.rule}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-2 text-[10px] text-[#89938d]">
+                      Nenhum item nesta lista.
+                    </p>
+                  )}
+                </div>
+              ))}
+              {!task.checklists.length && (
+                <p className="text-xs text-[#89938d]">
+                  Nenhum checklist associado.
+                </p>
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-2xl bg-white p-4">
+            <h3 className="text-xs font-extrabold text-[#34705d]">
+              Imagens de evidência · {task.images.length}
+            </h3>
+            {task.images.length ? (
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                {task.images.map((image) => {
+                  const imageUrl = `/api/operation/tasks/${encodeURIComponent(task.id)}/images/${encodeURIComponent(image.id)}`
+                  return (
+                    <a
+                      key={image.id}
+                      href={imageUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="overflow-hidden rounded-xl border border-[#dfe2db]"
+                    >
+                      <img
+                        src={imageUrl}
+                        alt={`Evidência enviada em ${new Date(image.created_at).toLocaleString("pt-BR")}`}
+                        loading="lazy"
+                        className="aspect-square w-full object-cover"
+                      />
+                      <time
+                        dateTime={image.created_at}
+                        className="block p-2 text-[9px] font-semibold text-[#89938d]"
+                      >
+                        {new Date(image.created_at).toLocaleString("pt-BR", {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })}
+                      </time>
+                    </a>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-[#89938d]">
+                Nenhuma imagem de evidência.
+              </p>
+            )}
+          </section>
+
+          {task.executor_type === "provider" && task.status !== "iniciar" && (
+            <TaskMessages
+              taskId={task.id}
+              endpoint="/operation/tasks"
+              legacyObservation={task.provider_observation}
+              defaultOpen
+            />
+          )}
+        </div>
+      </section>
+    </div>
   )
 }
 
