@@ -13,6 +13,7 @@ import PlatformAdminHome from "./PlatformAdminHome"
 import PasswordChange from "./PasswordChange"
 import ProviderHome from "./ProviderHome"
 import { createPixPayload } from "./pix"
+import { MAX_PROPERTIES_PER_ACCOUNT } from "./plans"
 import TaskMessages from "./TaskMessages"
 
 type IconName = "home" | "building" | "check" | "users" | "bell" | "chevron" | "arrow" | "calendar" | "clock" | "pin" | "more" | "plus" | "search" | "filter" | "bed" | "sparkle" | "tool" | "key" | "wallet" | "briefcase" | "close" | "userPlus" | "clipboard"
@@ -761,6 +762,15 @@ export default function App() {
     await loadAppData()
   }
 
+  async function archiveProperty(property: Property) {
+    await api(`/properties/${encodeURIComponent(property.id)}`, {
+      method: "DELETE",
+    })
+    setSelectedProperty(null)
+    flash("Imóvel excluído. Os dados relacionados foram mantidos.")
+    await loadAppData()
+  }
+
   async function setPersonArchived(person: Person, archived: boolean) {
     const action = archived ? "arquivar" : "reativar"
     if (
@@ -975,6 +985,7 @@ export default function App() {
             <PropertiesScreen
               properties={properties}
               dashboard={dashboard}
+              isDataReady={!dataLoading && !dataError}
               onSelect={setSelectedProperty}
               onAdd={() => setShowAdd(true)}
             />
@@ -1043,6 +1054,7 @@ export default function App() {
               setEditingProperty(selectedProperty)
               setSelectedProperty(null)
             }}
+            onDelete={() => archiveProperty(selectedProperty)}
           />
         )}
         {(showAdd || editingProperty || editingPerson) && (
@@ -1280,7 +1292,7 @@ function HomeScreen({
       <section className="mx-5 mt-5 flex items-center justify-between gap-3 rounded-[22px] border border-[#dce7df] bg-white p-4">
         <div>
           <p className="text-[10px] font-extrabold uppercase tracking-[.12em] text-[#7b8781]">
-            Período de teste
+            Plano Teste · 10 dias
           </p>
           <p className="mt-1 text-sm font-extrabold text-[#173e37]">
             {trialMessage}
@@ -1486,14 +1498,19 @@ function PropertyCard({
 function PropertiesScreen({
   properties,
   dashboard,
+  isDataReady,
   onSelect,
   onAdd,
 }: {
   properties: Property[]
   dashboard: Dashboard
+  isDataReady: boolean
   onSelect: (property: Property) => void
   onAdd: () => void
 }) {
+  const propertyLimitReached =
+    dashboard.properties >= MAX_PROPERTIES_PER_ACCOUNT
+
   return (
     <section className="px-5">
       <div className="mb-6 flex gap-2">
@@ -1507,7 +1524,7 @@ function PropertiesScreen({
       </div>
       <div className="mb-5 grid grid-cols-2 gap-3">
         <MiniStat
-          value={String(dashboard.properties)}
+          value={`${dashboard.properties}/${MAX_PROPERTIES_PER_ACCOUNT}`}
           label="Imóveis cadastrados"
         />
         <MiniStat
@@ -1557,10 +1574,20 @@ function PropertiesScreen({
           </p>
         )}
       </div>
-      <button onClick={onAdd} className="primary-button mt-6">
+      <button
+        onClick={onAdd}
+        disabled={!isDataReady || propertyLimitReached}
+        className="primary-button mt-6 disabled:cursor-not-allowed disabled:opacity-50"
+      >
         <Icon name="plus" size={18} />
-        Cadastrar imóvel
+        {propertyLimitReached ? "Limite de imóveis atingido" : "Cadastrar imóvel"}
       </button>
+      {propertyLimitReached && (
+        <p className="mt-2 text-center text-xs font-semibold text-[#64706a]">
+          O limite máximo de {MAX_PROPERTIES_PER_ACCOUNT} imóveis vale para
+          todos os planos.
+        </p>
+      )}
     </section>
   )
 }
@@ -3467,12 +3494,36 @@ function PropertyDetail({
   onClose,
   onManageEquipment,
   onEdit,
+  onDelete,
 }: {
   property: Property
   onClose: () => void
   onManageEquipment: () => void
   onEdit: () => void
+  onDelete: () => Promise<void>
 }) {
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState("")
+  const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false)
+
+  async function confirmDeleteProperty() {
+    setDeleteError("")
+    setDeleting(true)
+    try {
+      await onDelete()
+      setShowDeleteConfirmation(false)
+    } catch (reason) {
+      setDeleteError(
+        reason instanceof Error
+          ? reason.message
+          : "Não foi possível excluir o imóvel.",
+      )
+      setShowDeleteConfirmation(false)
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px]"
@@ -3534,8 +3585,85 @@ function PropertyDetail({
             Editar dados do imóvel
             <Icon name="arrow" size={18} />
           </button>
+          {deleteError && (
+            <p
+              role="alert"
+              className="mt-3 rounded-xl bg-[#fff1ec] p-3 text-xs font-bold text-[#a84734]"
+            >
+              {deleteError}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteError("")
+              setShowDeleteConfirmation(true)
+            }}
+            disabled={deleting}
+            className="mt-3 w-full rounded-xl bg-[#fff1ec] px-4 py-3 text-xs font-extrabold text-[#a84734] disabled:cursor-wait disabled:opacity-60"
+          >
+            Excluir imóvel
+          </button>
         </div>
       </div>
+      {showDeleteConfirmation && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-[#172321]/55 p-5 backdrop-blur-sm"
+          onClick={() => {
+            if (!deleting) setShowDeleteConfirmation(false)
+          }}
+        >
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-property-title"
+            aria-describedby="delete-property-description"
+            className="w-full max-w-[360px] rounded-[28px] border border-white/70 bg-[#fbfaf7] p-6 shadow-[0_24px_70px_rgba(15,35,30,.3)]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#fff1ec] text-lg font-black text-[#a84734]">
+              !
+            </div>
+            <h2
+              id="delete-property-title"
+              className="text-xl font-extrabold tracking-[-.03em] text-[#173e37]"
+            >
+              Excluir imóvel
+            </h2>
+            <p
+              id="delete-property-description"
+              className="mt-3 text-sm leading-relaxed text-[#59645f]"
+            >
+              Confirma a exclusão do imóvel "{property.name}"? Essa ação não
+              poderá ser desfeita.
+            </p>
+            {deleting && (
+              <p className="mt-3 text-xs font-bold text-[#64706a]">
+                Excluindo imóvel...
+              </p>
+            )}
+            <div className="mt-6 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                autoFocus
+                disabled={deleting}
+                onClick={() => setShowDeleteConfirmation(false)}
+                className="rounded-xl border border-[#dfe2db] bg-white px-4 py-3 text-xs font-extrabold text-[#59645f] disabled:opacity-60"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDeleteProperty()}
+                className="rounded-xl bg-[#a84734] px-4 py-3 text-xs font-extrabold text-white disabled:cursor-wait disabled:opacity-60"
+              >
+                {deleting ? "Excluindo..." : "Confirmar exclusão"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   )
 }
@@ -3552,6 +3680,9 @@ function EquipmentPage({
   const [editorOpen, setEditorOpen] = useState(false)
   const [selectedEquipment, setSelectedEquipment] =
     useState<EquipmentRecord | null>(null)
+  const [equipmentToDelete, setEquipmentToDelete] =
+    useState<EquipmentRecord | null>(null)
+  const [deletingEquipment, setDeletingEquipment] = useState(false)
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
   const [observation, setObservation] = useState("")
@@ -3701,9 +3832,8 @@ function EquipmentPage({
   }
 
   async function deleteEquipment(item: EquipmentRecord) {
-    if (!window.confirm(`Excluir o equipamento "${item.name}" e suas fotos?`)) {
-      return
-    }
+    setError("")
+    setDeletingEquipment(true)
     try {
       await api(
         `/properties/${encodeURIComponent(property.id)}/equipment/${encodeURIComponent(item.id)}`,
@@ -3712,6 +3842,7 @@ function EquipmentPage({
       setEquipment((current) =>
         current.filter((equipmentItem) => equipmentItem.id !== item.id),
       )
+      setEquipmentToDelete(null)
       await loadEquipment()
     } catch (reason) {
       setError(
@@ -3719,6 +3850,9 @@ function EquipmentPage({
           ? reason.message
           : "Não foi possível excluir o equipamento.",
       )
+      setEquipmentToDelete(null)
+    } finally {
+      setDeletingEquipment(false)
     }
   }
 
@@ -3919,7 +4053,10 @@ function EquipmentPage({
                             Alterar
                           </button>
                           <button
-                            onClick={() => void deleteEquipment(item)}
+                            onClick={() => {
+                              setError("")
+                              setEquipmentToDelete(item)
+                            }}
                             className="rounded-xl bg-[#fff1ec] px-3 py-2 text-[10px] font-extrabold text-[#a84734]"
                           >
                             Excluir
@@ -3954,6 +4091,59 @@ function EquipmentPage({
           )}
         </main>
       </div>
+      {equipmentToDelete && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-[#172321]/55 p-5 backdrop-blur-sm"
+          onClick={() => {
+            if (!deletingEquipment) setEquipmentToDelete(null)
+          }}
+        >
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-equipment-title"
+            aria-describedby="delete-equipment-description"
+            className="w-full max-w-[360px] rounded-[28px] border border-white/70 bg-[#fbfaf7] p-6 shadow-[0_24px_70px_rgba(15,35,30,.3)]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#fff1ec] text-lg font-black text-[#a84734]">
+              !
+            </div>
+            <h2
+              id="delete-equipment-title"
+              className="text-xl font-extrabold tracking-[-.03em] text-[#173e37]"
+            >
+              Excluir equipamento
+            </h2>
+            <p
+              id="delete-equipment-description"
+              className="mt-3 text-sm leading-relaxed text-[#59645f]"
+            >
+              Confirma a exclusão do equipamento "{equipmentToDelete.name}" e
+              das suas fotos? Essa ação não poderá ser desfeita.
+            </p>
+            <div className="mt-6 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                autoFocus
+                disabled={deletingEquipment}
+                onClick={() => setEquipmentToDelete(null)}
+                className="rounded-xl border border-[#dfe2db] bg-white px-4 py-3 text-xs font-extrabold text-[#59645f] disabled:opacity-60"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingEquipment}
+                onClick={() => void deleteEquipment(equipmentToDelete)}
+                className="rounded-xl bg-[#a84734] px-4 py-3 text-xs font-extrabold text-white disabled:cursor-wait disabled:opacity-60"
+              >
+                {deletingEquipment ? "Excluindo..." : "Confirmar exclusão"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

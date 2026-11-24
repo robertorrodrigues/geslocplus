@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react"
 import { api, type AppUser } from "./api"
+import { isStrongPassword } from "./passwordPolicy"
 
 export default function PasswordChange({
   user,
@@ -18,6 +19,12 @@ export default function PasswordChange({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError("")
+    if (!isStrongPassword(password)) {
+      setError(
+        "A senha deve ter no mínimo 12 caracteres, incluindo letra maiúscula, letra minúscula, número e caractere especial.",
+      )
+      return
+    }
     if (password !== confirmation) {
       setError("As senhas devem coincidir.")
       return
@@ -72,10 +79,11 @@ export default function PasswordChange({
               required
               minLength={12}
               maxLength={128}
+              title="Mínimo de 12 caracteres, pelo menos uma letra maiúscula, uma letra minúscula, um número e um caractere especial"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               className="w-full rounded-xl border border-[#dfe2db] px-4 py-3 text-sm outline-none focus:border-[#34705d]"
-              placeholder="Mínimo de 12 caracteres"
+              placeholder="Mínimo de 12 caracteres..."
             />
           </div>
           <div>

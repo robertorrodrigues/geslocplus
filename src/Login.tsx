@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react"
 
 import { api, type AppUser } from "./api"
 import { formatPrice, plans, type PlanId } from "./plans"
+import { isStrongPassword } from "./passwordPolicy"
 
 export default function Login({
   onLogin,
@@ -61,8 +62,10 @@ export default function Login({
 
     setError("")
 
-    if (password.length < 12) {
-      setError("A senha deve ter no mínimo 12 caracteres.")
+    if (!isStrongPassword(password)) {
+      setError(
+        "A senha deve ter no mínimo 12 caracteres, incluindo letra maiúscula, letra minúscula, número e caractere especial.",
+      )
 
       return
     }
@@ -501,12 +504,7 @@ export default function Login({
               <div className="my-6 h-px bg-[#eceee9]" />
               <ul className="mb-7 space-y-3 text-xs font-semibold text-[#596761]">
                 <li className="flex items-center gap-2">
-                  <CheckMark /> Até 3 imóveis incluídos
-                </li>
-                <li className="flex items-start gap-2">
-                  <CheckMark /> Imóvel adicional:{" "}
-                  {formatPrice(plan.additionalPropertyPrice)}{" "}
-                  {plan.additionalPropertyCadence}
+                  <CheckMark /> Até 3 imóveis em todos os planos
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckMark /> Todas as ferramentas incluídas
@@ -575,9 +573,7 @@ export default function Login({
                 conta.
               </p>
               <p className="mt-2 text-[11px] leading-5 text-white/55">
-                Inclui até 3 imóveis. Imóvel adicional:{" "}
-                {formatPrice(selectedPlan.additionalPropertyPrice)}{" "}
-                {selectedPlan.additionalPropertyCadence}.
+                Limite máximo de 3 imóveis, válido para todos os planos.
               </p>
             </div>
           </div>
@@ -647,10 +643,11 @@ export default function Login({
                   required
                   minLength={12}
                   maxLength={128}
+                  title="Mínimo de 12 caracteres, pelo menos uma letra maiúscula, uma letra minúscula, um número e um caractere especial"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   className={inputClass}
-                  placeholder="Mínimo de 12 caracteres"
+                  placeholder="Mínimo de 12 caracteres..."
                 />
               </div>
               <div>

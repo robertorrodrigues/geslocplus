@@ -1,13 +1,13 @@
 export type PlanId = "mensal" | "semestral" | "anual"
 
+export const MAX_PROPERTIES_PER_ACCOUNT = 3
+
 export type Plan = {
   id: PlanId
   name: string
   price: number
   cadence: string
   description: string
-  additionalPropertyPrice: number
-  additionalPropertyCadence: string
   featured?: boolean
 }
 
@@ -18,8 +18,6 @@ export const plans: Plan[] = [
     price: 20,
     cadence: "por mês",
     description: "Flexibilidade para começar",
-    additionalPropertyPrice: 10,
-    additionalPropertyCadence: "por mês por imóvel adicional",
   },
   {
     id: "semestral",
@@ -27,9 +25,6 @@ export const plans: Plan[] = [
     price: 90,
     cadence: "a cada 6 meses",
     description: "Economize R$ 30 no período",
-    additionalPropertyPrice: 45,
-    additionalPropertyCadence:
-      "por imóvel adicional a cada 6 meses (25% de desconto)",
     featured: true,
   },
   {
@@ -38,8 +33,6 @@ export const plans: Plan[] = [
     price: 144,
     cadence: "por ano",
     description: "Economize R$ 96 no ano",
-    additionalPropertyPrice: 72,
-    additionalPropertyCadence: "por imóvel adicional por ano (40% de desconto)",
   },
 ]
 

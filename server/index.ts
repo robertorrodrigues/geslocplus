@@ -17,8 +17,36 @@ import jwt, { type JwtPayload } from "jsonwebtoken"
 import { Pool, type PoolClient } from "pg"
 
 import { z } from "zod"
+import { randomBytes } from "node:crypto"
+
+import { isStrongPassword, passwordPolicyMessage } from "./passwordPolicy.js"
 
 const port = Number(process.env.API_PORT || 3001)
+
+function generateTemporaryPassword(): string {
+  const sets = [
+    "ABCDEFGHJKLMNPQRSTUVWXYZ",
+    "abcdefghijkmnopqrstuvwxyz",
+    "23456789",
+    "!@#$%&*?-_",
+  ]
+  const characters = sets.flatMap((set) => [set[randomBytes(1)[0] % set.length]])
+  const allCharacters = sets.join("")
+
+  for (let index = characters.length; index < 12; index += 1) {
+    characters.push(allCharacters[randomBytes(1)[0] % allCharacters.length])
+  }
+
+  for (let index = characters.length - 1; index > 0; index -= 1) {
+    const swapIndex = randomBytes(1)[0] % (index + 1)
+    ;[characters[index], characters[swapIndex]] = [
+      characters[swapIndex],
+      characters[index],
+    ]
+  }
+
+  return characters.join("")
+}
 
 const jwtSecret = process.env.JWT_SECRET
 
@@ -61,6 +89,7 @@ async function requirePropertyAccess(
     `SELECT 1
      FROM proprietarios_adm_imoveis pai
      JOIN usuarios u ON u.pessoa_id = pai.proprietarios_adm_id
+     JOIN imoveis im ON im.id = pai.imoveis_id AND im.archived_at IS NULL
      WHERE u.id = $1 AND u.tipo_pessoa = 'proprietario_adm'
        AND pai.imoveis_id = $2`,
     [userId, propertyId],
@@ -86,6 +115,7 @@ const cookieName = "geslocplus_session"
 
 const sessionDurationMs = 12 * 60 * 60 * 1000
 const trialDurationMs = 10 * 24 * 60 * 60 * 1000
+const maxPropertiesPerAccount = 3
 
 const getTrialEndsAt = (createdAt: Date | string | null | undefined) => {
   if (!createdAt) return null
@@ -258,12 +288,12 @@ const loginSchema = z.object({
 const signupSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
   email: emailSchema,
-  password: z.string().min(12).max(128),
+  password: z.string().min(12).max(128).refine(isStrongPassword, passwordPolicyMessage),
   plan: z.enum(["mensal", "semestral", "anual"]).default("mensal"),
 })
 
 const changePasswordSchema = z.object({
-  newPassword: z.string().min(12).max(128),
+  newPassword: z.string().min(12).max(128).refine(isStrongPassword, passwordPolicyMessage),
 })
 
 const platformAdministratorSchema = z.object({
@@ -787,7 +817,7 @@ app.post(
   asyncRoute(async (req, res) => {
     const parsed = changePasswordSchema.safeParse(req.body)
     if (!parsed.success) {
-      throw new ApiError(400, "A nova senha deve ter entre 12 e 128 caracteres.")
+      throw new ApiError(400, passwordPolicyMessage)
     }
 
     const current = await pool.query(
@@ -1498,7 +1528,8 @@ app.get(
     const [properties, tasks] = await Promise.all([
       pool.query(
         `SELECT count(*)::int AS total FROM imoveis im
-         WHERE EXISTS (
+         WHERE im.archived_at IS NULL
+         AND EXISTS (
            SELECT 1 FROM proprietarios_adm_imoveis pai
            JOIN usuarios u ON u.pessoa_id = pai.proprietarios_adm_id
            WHERE pai.imoveis_id = im.id AND u.id = $1
@@ -1567,7 +1598,8 @@ app.get(
               NULL::text AS manager, ''::text AS providers,
               0::numeric AS income, 0::int AS occupied_today
        FROM imoveis im
-       WHERE EXISTS (
+       WHERE im.archived_at IS NULL
+         AND EXISTS (
          SELECT 1 FROM proprietarios_adm_imoveis pai
          JOIN usuarios u ON u.pessoa_id = pai.proprietarios_adm_id
          WHERE pai.imoveis_id = im.id AND u.id = $1
@@ -1590,7 +1622,7 @@ app.get(
 
     const result = await pool.query(
       `SELECT image_data, image_mime_type FROM imoveis im
-       WHERE im.id = $1 AND EXISTS (
+       WHERE im.id = $1 AND im.archived_at IS NULL AND EXISTS (
          SELECT 1 FROM proprietarios_adm_imoveis pai
          JOIN usuarios u ON u.pessoa_id = pai.proprietarios_adm_id
          WHERE pai.imoveis_id = im.id AND u.id = $2
@@ -1637,7 +1669,7 @@ app.get(
               (SELECT count(*)::int FROM equipamentos e
                WHERE e.imovel_id = im.id) AS equipment_count
        FROM imoveis im
-       WHERE im.id = $1 AND EXISTS (
+       WHERE im.id = $1 AND im.archived_at IS NULL AND EXISTS (
          SELECT 1 FROM proprietarios_adm_imoveis pai
          JOIN usuarios u ON u.pessoa_id = pai.proprietarios_adm_id
          WHERE pai.imoveis_id = im.id AND u.id = $2
@@ -1670,6 +1702,14 @@ app.post(
     try {
       await client.query("BEGIN")
 
+      const accountLock = await client.query(
+        "SELECT id FROM usuarios WHERE id = $1 FOR UPDATE",
+        [req.user!.userId],
+      )
+      if (!accountLock.rowCount) {
+        throw new ApiError(401, "Usuário não encontrado.")
+      }
+
       const personId = await getUserPersonId(req.user!.userId, client)
       if (!parsed.data.ownerIds.includes(personId)) {
         throw new ApiError(
@@ -1687,6 +1727,21 @@ app.post(
         throw new ApiError(
           400,
           "Um ou mais administradores selecionados não foram encontrados.",
+        )
+      }
+
+      const propertyCount = await client.query(
+        `SELECT count(*)::int AS total
+         FROM proprietarios_adm_imoveis pai
+         JOIN imoveis im ON im.id = pai.imoveis_id
+         WHERE pai.proprietarios_adm_id = $1
+           AND im.archived_at IS NULL`,
+        [personId],
+      )
+      if (propertyCount.rows[0].total >= maxPropertiesPerAccount) {
+        throw new ApiError(
+          409,
+          `O limite de ${maxPropertiesPerAccount} imóveis foi atingido. Esse limite vale para todos os planos.`,
         )
       }
 
@@ -1816,6 +1871,33 @@ app.patch(
     } finally {
       client.release()
     }
+  }),
+)
+
+app.delete(
+  "/api/properties/:id",
+
+  asyncRoute(async (req, res) => {
+    const id = positiveId.safeParse(req.params.id)
+    if (!id.success) throw new ApiError(400, "Identificador inválido.")
+
+    const result = await pool.query(
+      `UPDATE imoveis im
+       SET archived_at = now()
+       WHERE im.id = $1
+         AND im.archived_at IS NULL
+         AND EXISTS (
+           SELECT 1 FROM proprietarios_adm_imoveis pai
+           JOIN usuarios u ON u.pessoa_id = pai.proprietarios_adm_id
+           WHERE pai.imoveis_id = im.id AND u.id = $2
+             AND u.tipo_pessoa = 'proprietario_adm'
+         )
+       RETURNING im.id`,
+      [id.data, req.user!.userId],
+    )
+    if (!result.rowCount) throw new ApiError(404, "Imóvel não encontrado.")
+
+    res.status(204).end()
   }),
 )
 
@@ -2140,7 +2222,7 @@ app.post(
         )
       }
 
-      const temporaryPassword = "123456789012"
+      const temporaryPassword = generateTemporaryPassword()
       const passwordHash = await bcrypt.hash(temporaryPassword, 12)
       await client.query(
         `INSERT INTO usuarios (

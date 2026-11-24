@@ -2,7 +2,12 @@ import { useEffect, useState } from "react"
 import QRCode from "qrcode"
 import { api } from "./api"
 import { createPixPayload } from "./pix"
-import { formatPrice, plans, type PlanId } from "./plans"
+import {
+  formatPrice,
+  MAX_PROPERTIES_PER_ACCOUNT,
+  plans,
+  type PlanId,
+} from "./plans"
 
 type PixConfig = {
   configured: boolean
@@ -31,10 +36,7 @@ export default function BillingPage({
 
   const selectedPlan =
     plans.find((plan) => plan.id === selectedPlanId) ?? plans[0]
-  const additionalPropertyCount = Math.max(0, propertyCount - 3)
-  const totalPrice =
-    selectedPlan.price +
-    additionalPropertyCount * selectedPlan.additionalPropertyPrice
+  const totalPrice = selectedPlan.price
 
   useEffect(() => {
     let active = true
@@ -170,20 +172,14 @@ export default function BillingPage({
               {plan.description}
             </p>
             <p className="mt-2 text-[10px] font-semibold text-[#64706a]">
-              Até 3 imóveis incluídos. Imóvel adicional:{" "}
-              {formatPrice(plan.additionalPropertyPrice)}{" "}
-              {plan.additionalPropertyCadence}.
+              Até {MAX_PROPERTIES_PER_ACCOUNT} imóveis. Limite igual para todos
+              os planos.
             </p>
           </button>
         ))}
       </div>
       <p className="text-[10px] font-semibold text-[#64706a]">
-        {propertyCount} {propertyCount === 1 ? "imóvel" : "imóveis"} no cálculo
-        {additionalPropertyCount > 0
-          ? `, incluindo ${additionalPropertyCount} ${
-              additionalPropertyCount === 1 ? "adicional" : "adicionais"
-            }`
-          : ""}.
+        {propertyCount} de {MAX_PROPERTIES_PER_ACCOUNT} imóveis cadastrados.
       </p>
 
       {!isDataReady && (

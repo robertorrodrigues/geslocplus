@@ -9,6 +9,7 @@ import { createInterface } from "node:readline/promises"
 import { stdin, stdout } from "node:process"
 
 import { z } from "zod"
+import { isStrongPassword, passwordPolicyMessage } from "./passwordPolicy.js"
 
 if (!process.env.DATABASE_URL) {
   throw new Error("Configure DATABASE_URL antes de redefinir a senha.")
@@ -94,14 +95,14 @@ try {
     .object({
       email: z.string().email().max(254),
 
-      password: z.string().min(12).max(128),
+      password: z.string().min(12).max(128).refine(isStrongPassword, passwordPolicyMessage),
     })
 
     .safeParse({ email, password })
 
   if (!parsed.success) {
     throw new Error(
-      "Dados inválidos. Informe um e-mail válido e uma senha com pelo menos 12 caracteres.",
+      `Dados inválidos. ${passwordPolicyMessage}`,
     )
   }
 
