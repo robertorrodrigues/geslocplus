@@ -115,7 +115,17 @@ const cookieName = "geslocplus_session"
 
 const sessionDurationMs = 12 * 60 * 60 * 1000
 const trialDurationMs = 10 * 24 * 60 * 60 * 1000
-const maxPropertiesPerAccount = 3
+const professionalPropertyLimit = 3
+const executivePropertyLimit = 6
+const professionalMonthlyPrice = 22
+const executiveMonthlyPrice = 32
+const primeBaseMonthlyPrice = 32
+const primeAdditionalPropertyMonthlyPrice = 4
+const billingCycleMonths = {
+  mensal: 1,
+  semestral: 6,
+  anual: 12,
+} as const
 
 const getTrialEndsAt = (createdAt: Date | string | null | undefined) => {
   if (!createdAt) return null
@@ -159,6 +169,182 @@ const asyncRoute =
   (req: Request, res: Response, next: NextFunction) => {
     void handler(req, res).catch(next)
   }
+
+type ContractSelection = z.infer<typeof contractSelectionSchema>
+
+const roundCurrency = (amount: number) =>
+  Math.round((amount + Number.EPSILON) * 100) / 100
+
+async function getActiveContract(
+  userId: string,
+  executor: Pool | PoolClient = pool,
+) {
+  const result = await executor.query(
+    `SELECT id::text AS id, tipo_plano AS "planType", ciclo AS cycle,
+            limite_imoveis AS "propertyLimit",
+            duracao_meses AS "durationMonths",
+            valor_total::float8 AS "totalAmount",
+            valor_bruto::float8 AS "grossAmount",
+            valor_credito::float8 AS "creditAmount",
+            valor_pago::float8 AS "amountPaid",
+            status_pagamento AS "paymentStatus",
+            contrato_legado AS "isLegacy",
+            criado_em AS "createdAt", pago_em AS "paidAt",
+            inicio_em AS "startsAt", vence_em AS "expiresAt",
+            cancelado_em AS "cancelledAt", encerrado_em AS "endedAt"
+     FROM contratos_administrador
+     WHERE usuario_id = $1 AND status_pagamento = 'pago'
+       AND inicio_em <= now() AND vence_em > now() AND encerrado_em IS NULL
+     ORDER BY inicio_em DESC, id DESC
+     LIMIT 1`,
+    [userId],
+  )
+  return result.rows[0] ?? null
+}
+
+async function getPendingContract(
+  userId: string,
+  executor: Pool | PoolClient = pool,
+) {
+  const result = await executor.query(
+    `SELECT id::text AS id, tipo_plano AS "planType", ciclo AS cycle,
+            limite_imoveis AS "propertyLimit",
+            duracao_meses AS "durationMonths",
+            valor_total::float8 AS "totalAmount",
+            valor_bruto::float8 AS "grossAmount",
+            valor_credito::float8 AS "creditAmount",
+            status_pagamento AS "paymentStatus", criado_em AS "createdAt"
+     FROM contratos_administrador
+     WHERE usuario_id = $1 AND status_pagamento = 'nao_pago'
+       AND cancelado_em IS NULL
+     ORDER BY criado_em DESC, id DESC
+     LIMIT 1`,
+    [userId],
+  )
+  return result.rows[0] ?? null
+}
+
+async function getActivePropertyCount(
+  userId: string,
+  executor: Pool | PoolClient = pool,
+) {
+  const result = await executor.query(
+    `SELECT count(DISTINCT pai.imoveis_id)::int AS total
+     FROM usuarios u
+     JOIN proprietarios_adm_imoveis pai ON pai.proprietarios_adm_id = u.pessoa_id
+     JOIN imoveis im ON im.id = pai.imoveis_id AND im.archived_at IS NULL
+     WHERE u.id = $1 AND u.tipo_pessoa = 'proprietario_adm'`,
+    [userId],
+  )
+  return Number(result.rows[0].total)
+}
+
+async function getAccountPropertyLimit(
+  userId: string,
+  executor: Pool | PoolClient = pool,
+) {
+  const contract = await getActiveContract(userId, executor)
+  return contract
+    ? Number(contract.propertyLimit)
+    : professionalPropertyLimit
+}
+
+async function getAdministratorTrialEnd(
+  userId: string,
+  executor: Pool | PoolClient = pool,
+) {
+  const result = await executor.query(
+    `SELECT dt_criacao FROM usuarios
+     WHERE id = $1 AND tipo_pessoa = 'proprietario_adm'`,
+    [userId],
+  )
+  return getTrialEndsAt(result.rows[0]?.dt_criacao)
+}
+
+async function calculateContractQuote(
+  userId: string,
+  selection: ContractSelection,
+  executor: Pool | PoolClient = pool,
+) {
+  const propertyCount = await getActivePropertyCount(userId, executor)
+  const durationMonths = 1
+
+  if (selection.planType === "profissional") {
+    if (
+      selection.propertyLimit !== professionalPropertyLimit ||
+      propertyCount > professionalPropertyLimit
+    ) {
+      throw new ApiError(
+        400,
+        "O Plano Profissional permite até 3 imóveis. Escolha outro plano para gerenciar mais imóveis.",
+      )
+    }
+  } else if (selection.planType === "executivo") {
+    if (
+      selection.propertyLimit !== executivePropertyLimit ||
+      propertyCount > executivePropertyLimit
+    ) {
+      throw new ApiError(
+        400,
+        "O Plano Executivo permite até 6 imóveis. Escolha o Plano Prime para gerenciar mais imóveis.",
+      )
+    }
+  } else if (
+    selection.propertyLimit < executivePropertyLimit + 1 ||
+    selection.propertyLimit < propertyCount
+  ) {
+    throw new ApiError(
+      400,
+      `Informe uma quantidade de imóveis igual ou maior que ${Math.max(executivePropertyLimit + 1, propertyCount)}.`,
+    )
+  }
+
+  const grossAmount =
+    selection.planType === "profissional"
+      ? professionalMonthlyPrice
+      : selection.planType === "executivo"
+        ? executiveMonthlyPrice
+        : primeBaseMonthlyPrice +
+          (selection.propertyLimit - executivePropertyLimit) *
+            primeAdditionalPropertyMonthlyPrice
+
+  let creditAmount = 0
+  if (selection.planType !== "profissional") {
+    const activeContract = await getActiveContract(userId, executor)
+    if (
+      activeContract?.planType === "profissional" &&
+      Number(activeContract.propertyLimit) === professionalPropertyLimit &&
+      activeContract.amountPaid !== null &&
+      activeContract.startsAt &&
+      activeContract.expiresAt
+    ) {
+      const start = new Date(activeContract.startsAt).getTime()
+      const end = new Date(activeContract.expiresAt).getTime()
+      const remaining = Math.max(0, end - Date.now())
+      const term = end - start
+      if (term > 0 && remaining > 0) {
+        const remainingMonths =
+          (remaining / term) * Number(activeContract.durationMonths)
+        creditAmount = roundCurrency(
+          (Number(activeContract.amountPaid) /
+            Number(activeContract.durationMonths)) *
+            remainingMonths,
+        )
+      }
+    }
+  }
+
+  creditAmount = Math.min(roundCurrency(creditAmount), grossAmount)
+  return {
+    planType: selection.planType,
+    cycle: selection.cycle,
+    propertyLimit: selection.propertyLimit,
+    durationMonths,
+    grossAmount: roundCurrency(grossAmount),
+    creditAmount,
+    amountDue: roundCurrency(Math.max(0, grossAmount - creditAmount)),
+  }
+}
 
 const readClaims = (token: string): AuthClaims => {
   const payload = jwt.verify(token, jwtSecret!) as JwtPayload & AuthClaims
@@ -289,8 +475,27 @@ const signupSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
   email: emailSchema,
   password: z.string().min(12).max(128).refine(isStrongPassword, passwordPolicyMessage),
-  plan: z.enum(["mensal", "semestral", "anual"]).default("mensal"),
+  plan: z.enum(["profissional", "executivo", "prime"]).default("profissional"),
 })
+
+const billingCycleSchema = z.enum(["mensal", "semestral", "anual"])
+
+const contractSelectionSchema = z.object({
+  planType: z.enum(["profissional", "executivo", "prime"]),
+  cycle: z.literal("mensal"),
+  propertyLimit: z.number().int().min(3).max(2_147_483_647),
+})
+
+const legacyContractSchema = z
+  .object({
+    cycle: billingCycleSchema,
+    amountPaid: z.number().finite().positive().max(999_999_999),
+    startsAt: z.coerce.date(),
+    expiresAt: z.coerce.date(),
+  })
+  .refine((value) => value.expiresAt > value.startsAt, {
+    message: "O vencimento deve ser posterior ao início do contrato.",
+  })
 
 const changePasswordSchema = z.object({
   newPassword: z.string().min(12).max(128).refine(isStrongPassword, passwordPolicyMessage),
@@ -1055,6 +1260,195 @@ app.patch(
 )
 
 app.get(
+  "/api/platform/contracts",
+  authRequired,
+  platformAdminRequired,
+  asyncRoute(async (_req, res) => {
+    const result = await pool.query(
+      `SELECT c.id::text AS id, c.usuario_id::text AS "userId",
+              u.nome AS "administratorName", u.email AS "administratorEmail",
+              c.tipo_plano AS "planType", c.ciclo AS cycle,
+              c.limite_imoveis AS "propertyLimit",
+              c.duracao_meses AS "durationMonths",
+              c.valor_total::float8 AS "totalAmount",
+              c.valor_bruto::float8 AS "grossAmount",
+              c.valor_credito::float8 AS "creditAmount",
+              c.valor_pago::float8 AS "amountPaid",
+              c.status_pagamento AS "paymentStatus",
+              c.contrato_legado AS "isLegacy", c.criado_em AS "createdAt",
+              c.pago_em AS "paidAt", c.inicio_em AS "startsAt",
+              c.vence_em AS "expiresAt", c.cancelado_em AS "cancelledAt",
+              c.encerrado_em AS "endedAt"
+       FROM contratos_administrador c
+       JOIN usuarios u ON u.id = c.usuario_id
+       ORDER BY CASE WHEN c.status_pagamento = 'nao_pago'
+                     AND c.cancelado_em IS NULL THEN 0 ELSE 1 END,
+                c.criado_em DESC, c.id DESC`,
+    )
+    res.json({ contracts: result.rows })
+  }),
+)
+
+app.post(
+  "/api/platform/administrators/:id/contracts/legacy",
+  authRequired,
+  platformAdminRequired,
+  asyncRoute(async (req, res) => {
+    const administratorId = positiveId.safeParse(req.params.id)
+    const parsed = legacyContractSchema.safeParse(req.body)
+    if (!administratorId.success) {
+      throw new ApiError(400, "Identificador do administrador inválido.")
+    }
+    if (!parsed.success) {
+      throw new ApiError(400, "Confira os dados do contrato existente.")
+    }
+    const now = Date.now()
+    if (
+      parsed.data.startsAt.getTime() > now ||
+      parsed.data.expiresAt.getTime() <= now
+    ) {
+      throw new ApiError(
+        400,
+        "Informe um contrato já iniciado e com vencimento futuro.",
+      )
+    }
+
+    const client = await pool.connect()
+    try {
+      await client.query("BEGIN")
+      const administrator = await client.query(
+        "SELECT id FROM proprietarios_adm WHERE id = $1 FOR UPDATE",
+        [administratorId.data],
+      )
+      if (!administrator.rowCount) {
+        throw new ApiError(404, "Administrador não encontrado.")
+      }
+
+      const account = await client.query(
+        `SELECT id FROM usuarios
+         WHERE pessoa_id = $1 AND tipo_pessoa = 'proprietario_adm'
+         ORDER BY id LIMIT 1 FOR UPDATE`,
+        [administratorId.data],
+      )
+      if (!account.rowCount) {
+        throw new ApiError(
+          409,
+          "Este administrador ainda não possui uma conta de acesso.",
+        )
+      }
+      const userId = String(account.rows[0].id)
+      if (await getActiveContract(userId, client)) {
+        throw new ApiError(
+          409,
+          "Este administrador já possui um contrato ativo.",
+        )
+      }
+
+      await client.query(
+        `UPDATE contratos_administrador
+         SET cancelado_em = now()
+         WHERE usuario_id = $1 AND status_pagamento = 'nao_pago'
+           AND cancelado_em IS NULL`,
+        [userId],
+      )
+      const durationMonths = billingCycleMonths[parsed.data.cycle]
+      const result = await client.query(
+        `INSERT INTO contratos_administrador (
+           usuario_id, tipo_plano, ciclo, limite_imoveis, duracao_meses,
+           valor_total, valor_bruto, valor_credito, valor_pago,
+           status_pagamento, contrato_legado, pago_em, inicio_em, vence_em,
+           confirmado_por_usuario_id
+         )
+         VALUES ($1, 'profissional', $2, 3, $3, $4, $4, 0, $4, 'pago', TRUE,
+                 now(), $5, $6, $7)
+         RETURNING id::text AS id`,
+        [
+          userId,
+          parsed.data.cycle,
+          durationMonths,
+          parsed.data.amountPaid,
+          parsed.data.startsAt,
+          parsed.data.expiresAt,
+          req.user!.userId,
+        ],
+      )
+      await client.query("COMMIT")
+      res.status(201).json({ id: result.rows[0].id })
+    } catch (error) {
+      await client.query("ROLLBACK")
+      throw error
+    } finally {
+      client.release()
+    }
+  }),
+)
+
+app.post(
+  "/api/platform/contracts/:id/confirm",
+  authRequired,
+  platformAdminRequired,
+  asyncRoute(async (req, res) => {
+    const id = positiveId.safeParse(req.params.id)
+    if (!id.success) throw new ApiError(400, "Identificador inválido.")
+
+    const client = await pool.connect()
+    try {
+      await client.query("BEGIN")
+      const contract = await client.query(
+        `SELECT id, usuario_id, duracao_meses, status_pagamento,
+                cancelado_em
+         FROM contratos_administrador
+         WHERE id = $1 FOR UPDATE`,
+        [id.data],
+      )
+      if (!contract.rowCount) {
+        throw new ApiError(404, "Contrato não encontrado.")
+      }
+      const selected = contract.rows[0]
+      if (
+        selected.status_pagamento !== "nao_pago" ||
+        selected.cancelado_em
+      ) {
+        throw new ApiError(409, "Esta solicitação não está aguardando pagamento.")
+      }
+
+      const userId = String(selected.usuario_id)
+      const account = await client.query(
+        "SELECT id FROM usuarios WHERE id = $1 FOR UPDATE",
+        [userId],
+      )
+      if (!account.rowCount) throw new ApiError(404, "Administrador não encontrado.")
+
+      await client.query(
+        `UPDATE contratos_administrador
+         SET encerrado_em = now()
+         WHERE usuario_id = $1 AND status_pagamento = 'pago'
+           AND inicio_em <= now() AND vence_em > now()
+           AND encerrado_em IS NULL`,
+        [userId],
+      )
+      const activated = await client.query(
+        `UPDATE contratos_administrador
+         SET status_pagamento = 'pago', valor_pago = valor_total,
+             pago_em = now(), inicio_em = now(),
+             vence_em = now() + make_interval(months => duracao_meses),
+             confirmado_por_usuario_id = $2
+         WHERE id = $1
+         RETURNING id::text AS id, vence_em AS "expiresAt"`,
+        [id.data, req.user!.userId],
+      )
+      await client.query("COMMIT")
+      res.json({ contract: activated.rows[0] })
+    } catch (error) {
+      await client.query("ROLLBACK")
+      throw error
+    } finally {
+      client.release()
+    }
+  }),
+)
+
+app.get(
   "/api/platform/checklists",
   authRequired,
   platformAdminRequired,
@@ -1522,10 +1916,121 @@ app.get(
 )
 
 app.get(
+  "/api/billing/contracts/current",
+  asyncRoute(async (req, res) => {
+    const [contract, pendingContract] = await Promise.all([
+      getActiveContract(req.user!.userId),
+      getPendingContract(req.user!.userId),
+    ])
+    res.setHeader("Cache-Control", "private, no-store")
+    res.json({
+      contract,
+      pendingContract,
+      trialEndsAt: await getAdministratorTrialEnd(req.user!.userId),
+    })
+  }),
+)
+
+app.post(
+  "/api/billing/contracts/quote",
+  asyncRoute(async (req, res) => {
+    const parsed = contractSelectionSchema.safeParse(req.body)
+    if (!parsed.success) throw new ApiError(400, "Confira as opções do plano.")
+    res.json(await calculateContractQuote(req.user!.userId, parsed.data))
+  }),
+)
+
+app.post(
+  "/api/billing/contracts",
+  asyncRoute(async (req, res) => {
+    const parsed = contractSelectionSchema.safeParse(req.body)
+    if (!parsed.success) throw new ApiError(400, "Confira as opções do plano.")
+
+    const client = await pool.connect()
+    try {
+      await client.query("BEGIN")
+      const account = await client.query(
+        "SELECT id FROM usuarios WHERE id = $1 FOR UPDATE",
+        [req.user!.userId],
+      )
+      if (!account.rowCount) throw new ApiError(401, "Usuário não encontrado.")
+
+      const quote = await calculateContractQuote(
+        req.user!.userId,
+        parsed.data,
+        client,
+      )
+      await client.query(
+        `UPDATE contratos_administrador
+         SET cancelado_em = now()
+         WHERE usuario_id = $1 AND status_pagamento = 'nao_pago'
+           AND cancelado_em IS NULL`,
+        [req.user!.userId],
+      )
+      const result = await client.query(
+        `INSERT INTO contratos_administrador (
+           usuario_id, tipo_plano, ciclo, limite_imoveis, duracao_meses,
+           valor_total, valor_bruto, valor_credito, status_pagamento
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'nao_pago')
+         RETURNING id::text AS id, criado_em AS "createdAt"`,
+        [
+          req.user!.userId,
+          quote.planType,
+          quote.cycle,
+          quote.propertyLimit,
+          quote.durationMonths,
+          quote.amountDue,
+          quote.grossAmount,
+          quote.creditAmount,
+        ],
+      )
+      await client.query("COMMIT")
+      res.status(201).json({
+        contract: {
+          ...result.rows[0],
+          ...quote,
+          paymentStatus: "nao_pago",
+        },
+      })
+    } catch (error) {
+      await client.query("ROLLBACK")
+      throw error
+    } finally {
+      client.release()
+    }
+  }),
+)
+
+app.post(
+  "/api/billing/contracts/:id/cancel",
+  asyncRoute(async (req, res) => {
+    const id = positiveId.safeParse(req.params.id)
+    if (!id.success) throw new ApiError(400, "Identificador inválido.")
+
+    const result = await pool.query(
+      `UPDATE contratos_administrador
+       SET cancelado_em = coalesce(cancelado_em, now())
+       WHERE id = $1 AND usuario_id = $2 AND cancelado_em IS NULL
+         AND (
+           status_pagamento = 'nao_pago'
+           OR (status_pagamento = 'pago' AND vence_em > now())
+         )
+       RETURNING id`,
+      [id.data, req.user!.userId],
+    )
+    if (!result.rowCount) {
+      throw new ApiError(404, "Contrato ativo ou solicitação não encontrada.")
+    }
+    res.status(204).end()
+  }),
+)
+
+app.get(
   "/api/dashboard",
 
   asyncRoute(async (req, res) => {
-    const [properties, tasks] = await Promise.all([
+    const [properties, tasks, contract] = await Promise.all([
       pool.query(
         `SELECT count(*)::int AS total FROM imoveis im
          WHERE im.archived_at IS NULL
@@ -1555,10 +2060,15 @@ app.get(
            )`,
         [req.user!.userId],
       ),
+      getActiveContract(req.user!.userId),
     ])
 
     res.json({
       properties: properties.rows[0].total,
+      propertyLimit: contract
+        ? Number(contract.propertyLimit)
+        : professionalPropertyLimit,
+      contract,
 
       pendingTasks: tasks.rows[0].pending,
 
@@ -1730,18 +2240,18 @@ app.post(
         )
       }
 
-      const propertyCount = await client.query(
-        `SELECT count(*)::int AS total
-         FROM proprietarios_adm_imoveis pai
-         JOIN imoveis im ON im.id = pai.imoveis_id
-         WHERE pai.proprietarios_adm_id = $1
-           AND im.archived_at IS NULL`,
-        [personId],
+      const propertyCount = await getActivePropertyCount(
+        req.user!.userId,
+        client,
       )
-      if (propertyCount.rows[0].total >= maxPropertiesPerAccount) {
+      const propertyLimit = await getAccountPropertyLimit(
+        req.user!.userId,
+        client,
+      )
+      if (propertyCount >= propertyLimit) {
         throw new ApiError(
           409,
-          `O limite de ${maxPropertiesPerAccount} imóveis foi atingido. Esse limite vale para todos os planos.`,
+          `O limite de ${propertyLimit} imóveis do seu plano foi atingido.`,
         )
       }
 

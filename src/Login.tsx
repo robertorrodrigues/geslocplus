@@ -15,7 +15,8 @@ export default function Login({
 }) {
   const [view, setView] = useState<"landing" | "login">("landing")
 
-  const [selectedPlanId, setSelectedPlanId] = useState<PlanId>("mensal")
+  const [selectedPlanId, setSelectedPlanId] =
+    useState<PlanId>("profissional")
 
   const [fullName, setFullName] = useState("")
 
@@ -449,7 +450,7 @@ export default function Login({
             <StepCard
               step="2"
               title="Escolha seu plano"
-              detail="Mensal, semestral ou anual."
+              detail="Profissional, Executivo ou Prime."
             />
             <StepCard
               step="3"
@@ -503,18 +504,11 @@ export default function Login({
               </p>
               <div className="my-6 h-px bg-[#eceee9]" />
               <ul className="mb-7 space-y-3 text-xs font-semibold text-[#596761]">
-                <li className="flex items-center gap-2">
-                  <CheckMark /> Até 3 imóveis em todos os planos
-                </li>
-                <li className="flex items-center gap-2">
-                  <CheckMark /> Todas as ferramentas incluídas
-                </li>
-                <li className="flex items-center gap-2">
-                  <CheckMark /> 10 dias para experimentar
-                </li>
-                <li className="flex items-center gap-2">
-                  <CheckMark /> Cancele quando quiser
-                </li>
+                {plan.features.map((feature) => (
+                  <li key={feature} className="flex items-start gap-2">
+                    <CheckMark /> <span>{feature}</span>
+                  </li>
+                ))}
               </ul>
               <button
                 type="button"
@@ -573,7 +567,8 @@ export default function Login({
                 conta.
               </p>
               <p className="mt-2 text-[11px] leading-5 text-white/55">
-                Limite máximo de 3 imóveis, válido para todos os planos.
+                Limite de imóveis conforme o plano escolhido. O Plano Prime
+                cobra R$ 4,00 por imóvel acima de 6.
               </p>
             </div>
           </div>

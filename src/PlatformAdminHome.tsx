@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react"
 
 import { api, type AppUser } from "./api"
 import PlatformChecklists from "./PlatformChecklists"
+import PlatformContracts from "./PlatformContracts"
 
 type Administrator = {
   id: string
@@ -56,9 +57,9 @@ export default function PlatformAdminHome({
 
   onLogout: () => void
 }) {
-  const [section, setSection] = useState<"administrators" | "checklists">(
-    "administrators",
-  )
+  const [section, setSection] = useState<
+    "administrators" | "contracts" | "checklists"
+  >("administrators")
 
   const [administrators, setAdministrators] = useState<Administrator[]>([])
 
@@ -216,6 +217,18 @@ export default function PlatformAdminHome({
             }`}
           >
             Administradores
+          </button>
+          <button
+            type="button"
+            aria-pressed={section === "contracts"}
+            onClick={() => setSection("contracts")}
+            className={`flex-1 rounded-xl px-3 py-3 text-xs font-extrabold transition ${
+              section === "contracts"
+                ? "bg-[#173e37] text-white shadow-sm"
+                : "text-[#697670] hover:bg-white"
+            }`}
+          >
+            Contratos
           </button>
           <button
             type="button"
@@ -436,8 +449,10 @@ export default function PlatformAdminHome({
               </section>
             )}
           </section>
-        ) : (
+        ) : section === "checklists" ? (
           <PlatformChecklists />
+        ) : (
+          <PlatformContracts />
         )}
       </div>
     </main>

@@ -13,7 +13,6 @@ import PlatformAdminHome from "./PlatformAdminHome"
 import PasswordChange from "./PasswordChange"
 import ProviderHome from "./ProviderHome"
 import { createPixPayload } from "./pix"
-import { MAX_PROPERTIES_PER_ACCOUNT } from "./plans"
 import TaskMessages from "./TaskMessages"
 
 type IconName = "home" | "building" | "check" | "users" | "bell" | "chevron" | "arrow" | "calendar" | "clock" | "pin" | "more" | "plus" | "search" | "filter" | "bed" | "sparkle" | "tool" | "key" | "wallet" | "briefcase" | "close" | "userPlus" | "clipboard"
@@ -266,6 +265,7 @@ type Person = {
 
 type Dashboard = {
   properties: number
+  propertyLimit: number
   pendingTasks: number
   completedTasks: number
 }
@@ -354,6 +354,7 @@ type PersonalChecklist = {
 
 const emptyDashboard: Dashboard = {
   properties: 0,
+  propertyLimit: 3,
   pendingTasks: 0,
   completedTasks: 0,
 }
@@ -582,6 +583,7 @@ export default function App() {
       setChecklistTemplates(checklistResult.templates)
       setDashboard({
         properties: Number(summary.properties),
+        propertyLimit: Number(summary.propertyLimit),
         pendingTasks: Number(summary.pendingTasks),
         completedTasks: Number(summary.completedTasks),
       })
@@ -1509,7 +1511,7 @@ function PropertiesScreen({
   onAdd: () => void
 }) {
   const propertyLimitReached =
-    dashboard.properties >= MAX_PROPERTIES_PER_ACCOUNT
+    dashboard.properties >= dashboard.propertyLimit
 
   return (
     <section className="px-5">
@@ -1524,7 +1526,7 @@ function PropertiesScreen({
       </div>
       <div className="mb-5 grid grid-cols-2 gap-3">
         <MiniStat
-          value={`${dashboard.properties}/${MAX_PROPERTIES_PER_ACCOUNT}`}
+          value={`${dashboard.properties}/${dashboard.propertyLimit}`}
           label="Imóveis cadastrados"
         />
         <MiniStat
@@ -1584,8 +1586,8 @@ function PropertiesScreen({
       </button>
       {propertyLimitReached && (
         <p className="mt-2 text-center text-xs font-semibold text-[#64706a]">
-          O limite máximo de {MAX_PROPERTIES_PER_ACCOUNT} imóveis vale para
-          todos os planos.
+          O limite de {dashboard.propertyLimit} imóveis do seu plano foi
+          atingido.
         </p>
       )}
     </section>
@@ -1650,6 +1652,9 @@ function OperationScreen({
   onDeleteChecklist: (id: string) => Promise<void>
 }) {
   const [addingTemplateId, setAddingTemplateId] = useState("")
+  const [checklistView, setChecklistView] = useState<
+    "all" | "standard" | "mine"
+  >("all")
   const [actionError, setActionError] = useState("")
   const [internalFocusTaskId, setInternalFocusTaskId] = useState<string | null>(
     null,
@@ -1854,65 +1859,91 @@ function OperationScreen({
                 {actionError}
               </p>
             )}
-            <section>
-              <div className="mb-3">
-                <h3 className="text-sm font-extrabold">Modelos padrão</h3>
-                <p className="mt-1 text-[10px] font-semibold text-[#89938d]">
-                  Adicione uma cópia à sua lista para personalizá-la.
-                </p>
-              </div>
-              <div className="space-y-3">
-                {templates.map((template) => {
-                  const alreadyAdded = checklists.some(
-                    (checklist) =>
-                      checklist.source_template_id === template.id,
-                  )
-                  return (
-                    <ChecklistTemplateCard
-                      key={template.id}
-                      checklist={template}
-                      alreadyAdded={alreadyAdded}
-                      adding={addingTemplateId === template.id}
-                      onAdd={() => void addTemplate(template.id)}
-                    />
-                  )
-                })}
-                {!templates.length && (
-                  <p className="rounded-2xl border border-[#ebe9e1] bg-white p-4 text-xs font-semibold text-[#89918d]">
-                    Nenhum modelo padrão disponível.
-                  </p>
-                )}
-              </div>
-            </section>
+            <label className="block">
+              <span className="field-label">Mostrar checklists</span>
+              <select
+                value={checklistView}
+                onChange={(event) => {
+                  const selectedView = event.target.value
+                  if (
+                    selectedView === "all" ||
+                    selectedView === "standard" ||
+                    selectedView === "mine"
+                  ) {
+                    setChecklistView(selectedView)
+                  }
+                }}
+                className="w-full rounded-2xl border border-[#dfded7] bg-white px-4 py-3 text-xs font-bold outline-none focus:border-[#34705d]"
+              >
+                <option value="all">Todos</option>
+                <option value="standard">Modelos padrão</option>
+                <option value="mine">Minha lista</option>
+              </select>
+            </label>
 
-            <section>
-              <div className="mb-3">
-                <h3 className="text-sm font-extrabold">Minha lista</h3>
-                <p className="mt-1 text-[10px] font-semibold text-[#89938d]">
-                  Altere nome e itens sem modificar o modelo compartilhado.
-                </p>
-              </div>
-              <div className="space-y-3">
-                {checklists.map((checklist) => (
-                  <PersonalChecklistCard
-                    key={checklist.id}
-                    checklist={checklist}
-                    task={checklistTasks.find(
-                      (task) => task.id === `checklist:${checklist.id}`,
-                    )}
-                    onToggleTask={onToggleTask}
-                    onUpdate={onUpdateChecklist}
-                    onDelete={onDeleteChecklist}
-                  />
-                ))}
-                {!checklists.length && (
-                  <p className="rounded-2xl border border-[#ebe9e1] bg-white p-4 text-xs font-semibold text-[#89918d]">
-                    Sua lista está vazia. Adicione um modelo padrão ou crie um
-                    checklist.
+            {checklistView !== "mine" && (
+              <section>
+                <div className="mb-3">
+                  <h3 className="text-sm font-extrabold">Modelos padrão</h3>
+                  <p className="mt-1 text-[10px] font-semibold text-[#89938d]">
+                    Adicione uma cópia à sua lista para personalizá-la.
                   </p>
-                )}
-              </div>
-            </section>
+                </div>
+                <div className="space-y-3">
+                  {templates.map((template) => {
+                    const alreadyAdded = checklists.some(
+                      (checklist) =>
+                        checklist.source_template_id === template.id,
+                    )
+                    return (
+                      <ChecklistTemplateCard
+                        key={template.id}
+                        checklist={template}
+                        alreadyAdded={alreadyAdded}
+                        adding={addingTemplateId === template.id}
+                        onAdd={() => void addTemplate(template.id)}
+                      />
+                    )
+                  })}
+                  {!templates.length && (
+                    <p className="rounded-2xl border border-[#ebe9e1] bg-white p-4 text-xs font-semibold text-[#89918d]">
+                      Nenhum modelo padrão disponível.
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {checklistView !== "standard" && (
+              <section>
+                <div className="mb-3">
+                  <h3 className="text-sm font-extrabold">Minha lista</h3>
+                  <p className="mt-1 text-[10px] font-semibold text-[#89938d]">
+                    Altere nome e itens sem modificar o modelo compartilhado.
+                  </p>
+                </div>
+                <div className="space-y-3">
+                  {checklists.map((checklist) => (
+                    <PersonalChecklistCard
+                      key={checklist.id}
+                      checklist={checklist}
+                      task={checklistTasks.find(
+                        (task) => task.id === `checklist:${checklist.id}`,
+                      )}
+                      onToggleTask={onToggleTask}
+                      onUpdate={onUpdateChecklist}
+                      onDelete={onDeleteChecklist}
+                    />
+                  ))}
+                  {!checklists.length && (
+                    <p className="rounded-2xl border border-[#ebe9e1] bg-white p-4 text-xs font-semibold text-[#89918d]">
+                      Sua lista está vazia. Adicione um modelo padrão ou crie um
+                      checklist.
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
           </div>
         )}
         <div className="mt-7 rounded-[24px] bg-[#173e37] p-5 text-white">
