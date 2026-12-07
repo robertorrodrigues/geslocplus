@@ -3154,7 +3154,7 @@ app.patch(
     try {
       await client.query("BEGIN")
       const currentTask = await client.query(
-        `SELECT id, provider_started, status, executor_tipo,
+        `SELECT id, executor_tipo,
                 executor_administrador_id::text AS administrator_id,
                 executor_prestador_id::text AS provider_id
          FROM tarefas_operacao
@@ -3164,15 +3164,6 @@ app.patch(
       )
       if (!currentTask.rowCount) throw new ApiError(404, "Tarefa não encontrada.")
       const currentExecutor = currentTask.rows[0]
-      if (
-        currentExecutor.provider_started ||
-        currentExecutor.status !== "iniciar"
-      ) {
-        throw new ApiError(
-          409,
-          "Tarefas com status diferente de Iniciar não podem mais ser editadas pelo administrador.",
-        )
-      }
       const executorUnchanged =
         currentExecutor.executor_tipo === parsed.data.executorType &&
         (parsed.data.executorType === "administrator"
@@ -3328,7 +3319,7 @@ app.patch(
     try {
       await client.query("BEGIN")
       const task = await client.query(
-        `SELECT t.id, t.provider_started, t.status
+        `SELECT t.id
          FROM tarefas_operacao t
          WHERE t.id = $1 AND t.created_by_user_id = $2
            AND EXISTS (
@@ -3341,12 +3332,6 @@ app.patch(
         [id.data, req.user!.userId],
       )
       if (!task.rowCount) throw new ApiError(404, "Tarefa não encontrada.")
-      if (task.rows[0].provider_started || task.rows[0].status !== "iniciar") {
-        throw new ApiError(
-          409,
-          "Tarefas com status diferente de Iniciar não podem mais ser alteradas pelo administrador.",
-        )
-      }
 
       await client.query(
         `UPDATE tarefas_operacao SET status = $2 WHERE id = $1`,
@@ -3378,7 +3363,7 @@ app.patch(
     try {
       await client.query("BEGIN")
       const task = await client.query(
-        `SELECT t.id, t.provider_started, t.status
+        `SELECT t.id
          FROM tarefas_operacao t
          JOIN tarefas_operacao_checklists tc ON tc.tarefa_id = t.id
          JOIN tarefas_operacao_checklist_items ci
@@ -3392,12 +3377,6 @@ app.patch(
       )
       if (!task.rowCount) {
         throw new ApiError(404, "Item de checklist não encontrado.")
-      }
-      if (task.rows[0].provider_started || task.rows[0].status !== "iniciar") {
-        throw new ApiError(
-          409,
-          "Tarefas com status diferente de Iniciar não podem mais ser alteradas pelo administrador.",
-        )
       }
 
       await client.query(
@@ -3426,7 +3405,7 @@ app.delete(
     try {
       await client.query("BEGIN")
       const task = await client.query(
-        `SELECT t.id, t.provider_started, t.status
+        `SELECT t.id
          FROM tarefas_operacao t
          WHERE t.id = $1 AND t.created_by_user_id = $2
            AND EXISTS (
@@ -3439,12 +3418,6 @@ app.delete(
         [id.data, req.user!.userId],
       )
       if (!task.rowCount) throw new ApiError(404, "Tarefa não encontrada.")
-      if (task.rows[0].provider_started || task.rows[0].status !== "iniciar") {
-        throw new ApiError(
-          409,
-          "Tarefas com status diferente de Iniciar não podem mais ser excluídas pelo administrador.",
-        )
-      }
 
       await client.query("DELETE FROM tarefas_operacao WHERE id = $1", [
         id.data,

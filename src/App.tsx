@@ -182,7 +182,6 @@ type Property = {
   state: string
   location: string
   status: string
-  next: string
   image: string
   imageUrl: string | null
   equipmentCount: number
@@ -515,7 +514,6 @@ export default function App() {
               item.address ||
               "",
             status: "Cadastrado",
-            next: "Acompanhe a operação",
             image: item.image_url || fallbackImage,
             imageUrl: item.image_url,
             equipmentCount: Number(item.equipment_count || 0),
@@ -971,6 +969,7 @@ export default function App() {
                 setTab("operation")
               }}
               onProperty={setSelectedProperty}
+              onManageEquipment={setEquipmentProperty}
               onSeeOperation={() => setTab("operation")}
               onSeeProperties={() => setTab("properties")}
               onOpenBilling={() => setTab("billing")}
@@ -989,6 +988,7 @@ export default function App() {
               dashboard={dashboard}
               isDataReady={!dataLoading && !dataError}
               onSelect={setSelectedProperty}
+              onManageEquipment={setEquipmentProperty}
               onAdd={() => setShowAdd(true)}
             />
           )}
@@ -1213,6 +1213,7 @@ function HomeScreen({
   trialEndsAt,
   onOpenOperationTask,
   onProperty,
+  onManageEquipment,
   onSeeOperation,
   onSeeProperties,
   onOpenBilling,
@@ -1224,6 +1225,7 @@ function HomeScreen({
   trialEndsAt?: string | null
   onOpenOperationTask: (id: string) => void
   onProperty: (property: Property) => void
+  onManageEquipment: (property: Property) => void
   onSeeOperation: () => void
   onSeeProperties: () => void
   onOpenBilling: () => void
@@ -1356,6 +1358,7 @@ function HomeScreen({
               key={property.id}
               property={property}
               onClick={() => onProperty(property)}
+              onManageEquipment={() => onManageEquipment(property)}
             />
           ))}
         </div>
@@ -1454,45 +1457,73 @@ function TaskRow({
 function PropertyCard({
   property,
   onClick,
+  onManageEquipment,
+}: {
+  property: Property
+  onClick: () => void
+  onManageEquipment: () => void
+}) {
+  return (
+    <article
+      className="w-[285px] shrink-0 snap-start overflow-hidden rounded-[24px] border border-[#e6e4db] bg-white text-left shadow-[0_8px_24px_rgba(25,39,35,.06)]"
+    >
+      <button type="button" onClick={onClick} className="w-full text-left">
+        <div className="relative h-36 overflow-hidden">
+          <img
+            src={property.image}
+            alt={`Interior de ${property.name}`}
+            className="h-full w-full object-cover transition duration-500 hover:scale-105"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent" />
+          <span className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1.5 text-[10px] font-extrabold text-[#193b35] backdrop-blur">
+            {property.status}
+          </span>
+        </div>
+        <div className="p-4">
+          <h3 className="font-extrabold tracking-[-.02em]">{property.name}</h3>
+          <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-[#8b928f]">
+            <Icon name="pin" size={12} />
+            {property.location}
+          </p>
+          {property.owners.length > 0 && (
+            <p className="mt-2 truncate text-[10px] font-bold text-[#63706b]">
+              Administradores:{" "}
+              {property.owners.map((owner) => owner.name).join(", ")}
+            </p>
+          )}
+        </div>
+      </button>
+      <div className="border-t border-[#eeece5] px-4 py-3">
+        <EquipmentManagementButton
+          property={property}
+          onClick={onManageEquipment}
+        />
+      </div>
+    </article>
+  )
+}
+
+function EquipmentManagementButton({
+  property,
+  onClick,
 }: {
   property: Property
   onClick: () => void
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className="w-[285px] shrink-0 snap-start overflow-hidden rounded-[24px] border border-[#e6e4db] bg-white text-left shadow-[0_8px_24px_rgba(25,39,35,.06)] active:scale-[.99]"
+      aria-label={`Gerenciar equipamentos de ${property.name}: ${property.equipmentCount} cadastrados`}
+      className="flex w-full items-center justify-between rounded-xl bg-[#e7f0eb] px-3 py-2.5 text-left text-[11px] font-extrabold text-[#34705d]"
     >
-      <div className="relative h-36 overflow-hidden">
-        <img
-          src={property.image}
-          alt={`Interior de ${property.name}`}
-          className="h-full w-full object-cover transition duration-500 hover:scale-105"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent" />
-        <span className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1.5 text-[10px] font-extrabold text-[#193b35] backdrop-blur">
-          {property.status}
-        </span>
-      </div>
-      <div className="p-4">
-        <h3 className="font-extrabold tracking-[-.02em]">{property.name}</h3>
-        <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-[#8b928f]">
-          <Icon name="pin" size={12} />
-          {property.location}
-        </p>
-        {property.owners.length > 0 && (
-          <p className="mt-2 truncate text-[10px] font-bold text-[#63706b]">
-            Administradores:{" "}
-            {property.owners.map((owner) => owner.name).join(", ")}
-          </p>
-        )}
-        <div className="mt-3 flex items-center justify-between border-t border-[#eeece5] pt-3">
-          <span className="text-[11px] font-bold text-[#d7624c]">
-            {property.next}
-          </span>
-          <Icon name="chevron" size={15} className="text-[#a2a8a5]" />
-        </div>
-      </div>
+      <span>Gerenciar Equipamentos</span>
+      <span
+        aria-hidden="true"
+        className="flex h-6 min-w-6 items-center justify-center rounded-full bg-white px-1.5 text-[10px]"
+      >
+        {property.equipmentCount}
+      </span>
     </button>
   )
 }
@@ -1502,12 +1533,14 @@ function PropertiesScreen({
   dashboard,
   isDataReady,
   onSelect,
+  onManageEquipment,
   onAdd,
 }: {
   properties: Property[]
   dashboard: Dashboard
   isDataReady: boolean
   onSelect: (property: Property) => void
+  onManageEquipment: (property: Property) => void
   onAdd: () => void
 }) {
   const propertyLimitReached =
@@ -1536,12 +1569,15 @@ function PropertiesScreen({
       </div>
       <div className="space-y-4">
         {properties.map((property) => (
-          <button
+          <article
             key={property.id}
-            onClick={() => onSelect(property)}
             className="w-full overflow-hidden rounded-[25px] border border-[#e5e3db] bg-white text-left shadow-[0_8px_25px_rgba(22,35,33,.05)]"
           >
-            <div className="flex">
+            <button
+              type="button"
+              onClick={() => onSelect(property)}
+              className="flex w-full text-left"
+            >
               <img
                 src={property.image}
                 alt=""
@@ -1563,12 +1599,15 @@ function PropertiesScreen({
                     {property.status}
                   </span>
                 </div>
-                <p className="mt-3 text-[10px] font-bold text-[#d7624c]">
-                  {property.next}
-                </p>
               </div>
+            </button>
+            <div className="border-t border-[#eeece5] px-4 py-3">
+              <EquipmentManagementButton
+                property={property}
+                onClick={() => onManageEquipment(property)}
+              />
             </div>
-          </button>
+          </article>
         ))}
         {!properties.length && (
           <p className="rounded-2xl bg-white p-4 text-xs font-semibold text-[#89918d]">
@@ -1603,6 +1642,37 @@ function MiniStat({ value, label }: { value: string; label: string }) {
       <p className="mt-1 text-[10px] font-bold text-[#667a74]">{label}</p>
     </div>
   )
+}
+
+const operationMessages = [
+  "Hoje é um ótimo dia para conquistar uma avaliação 5 estrelas.",
+  "Verifique os próximos check-ins e esteja um passo à frente.",
+  "Um imóvel preparado reduz problemas e aumenta a satisfação.",
+  "A excelência está nos detalhes que o hóspede percebe.",
+  "Organização gera produtividade e mais rentabilidade.",
+  "Cada hospedagem bem-sucedida fortalece sua reputação.",
+  "Antecipar necessidades é a chave para uma experiência memorável.",
+  "A confiança do proprietário é conquistada diariamente.",
+  "Gestão profissional gera resultados consistentes.",
+  "Seu comprometimento faz a diferença em cada estadia.",
+]
+
+function getHistoryTaskMonth(task: OperationTask) {
+  const taskDate = task.end_at || task.start_at
+  if (!taskDate) return null
+
+  const date = new Date(taskDate)
+  if (Number.isNaN(date.getTime())) return null
+
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`
+}
+
+function formatHistoryMonth(month: string) {
+  const [year, monthNumber] = month.split("-").map(Number)
+  return new Intl.DateTimeFormat("pt-BR", {
+    month: "long",
+    year: "numeric",
+  }).format(new Date(year, monthNumber - 1, 1))
 }
 
 function OperationScreen({
@@ -1651,6 +1721,10 @@ function OperationScreen({
   ) => Promise<void>
   onDeleteChecklist: (id: string) => Promise<void>
 }) {
+  const [operationMessage] = useState(() => {
+    const index = Math.floor(Math.random() * operationMessages.length)
+    return operationMessages[index]
+  })
   const [addingTemplateId, setAddingTemplateId] = useState("")
   const [checklistView, setChecklistView] = useState<
     "all" | "standard" | "mine"
@@ -1661,9 +1735,11 @@ function OperationScreen({
   )
   const [selectedHistoryTask, setSelectedHistoryTask] =
     useState<OperationTask | null>(null)
-  const [historyStatus, setHistoryStatus] = useState<
-    OperationTaskStatus | "todos"
-  >("todos")
+  const [historySearch, setHistorySearch] = useState("")
+  const [filterHistoryByMonth, setFilterHistoryByMonth] = useState(false)
+  const [selectedHistoryMonth, setSelectedHistoryMonth] = useState("")
+  const [filterHistoryByExecutor, setFilterHistoryByExecutor] = useState(false)
+  const [selectedHistoryExecutor, setSelectedHistoryExecutor] = useState("")
 
   useEffect(() => {
     const targetTaskId = focusTaskId ?? internalFocusTaskId
@@ -1678,18 +1754,67 @@ function OperationScreen({
   }, [filter, focusTaskId, internalFocusTaskId, onTaskFocused])
 
   const historyTasks = tasks
-    .filter(
-      (task) =>
-        !isTaskPending(task.status) &&
-        (historyStatus === "todos" || task.status === historyStatus),
-    )
+    .filter((task) => !isTaskPending(task.status))
     .sort((first, second) => {
-      if (!first.end_at) return second.end_at ? 1 : 0
-      if (!second.end_at) return -1
-      return (
-        new Date(second.end_at).getTime() - new Date(first.end_at).getTime()
-      )
+      const firstDate = first.end_at || first.start_at
+      const secondDate = second.end_at || second.start_at
+      if (!firstDate) return secondDate ? 1 : 0
+      if (!secondDate) return -1
+      return new Date(secondDate).getTime() - new Date(firstDate).getTime()
     })
+  const historyMonths = Array.from(
+    new Set(
+      historyTasks
+        .map(getHistoryTaskMonth)
+        .filter((month): month is string => month !== null),
+    ),
+  ).sort((first, second) => second.localeCompare(first))
+  const historyExecutors = Array.from(
+    new Map(
+      historyTasks.map((task) => [
+        `${task.executor_type}:${task.executor_id}`,
+        task,
+      ]),
+    ).values(),
+  ).sort((first, second) =>
+    first.executor_name.localeCompare(second.executor_name, "pt-BR"),
+  )
+  const searchTerms = historySearch
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("pt-BR")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  const filteredHistoryTasks = historyTasks.filter((task) => {
+    const searchableText = [
+      task.name,
+      task.property_name,
+      task.executor_name,
+      task.observation,
+      task.provider_observation || "",
+      operationTaskStatuses.find((status) => status.value === task.status)
+        ?.label || task.status,
+    ]
+      .join(" ")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLocaleLowerCase("pt-BR")
+    const matchesText = searchTerms.every((term) =>
+      searchableText.includes(term),
+    )
+    const matchesMonth =
+      !filterHistoryByMonth ||
+      !selectedHistoryMonth ||
+      getHistoryTaskMonth(task) === selectedHistoryMonth
+    const matchesExecutor =
+      !filterHistoryByExecutor ||
+      !selectedHistoryExecutor ||
+      `${task.executor_type}:${task.executor_id}` ===
+        selectedHistoryExecutor
+
+    return matchesText && matchesMonth && matchesExecutor
+  })
 
   async function addTemplate(templateId: string) {
     setAddingTemplateId(templateId)
@@ -1739,7 +1864,7 @@ function OperationScreen({
               {filter === "Tarefas"
                 ? `${tasks.filter((task) => isTaskPending(task.status)).length} tarefas pendentes`
                 : filter === "Histórico"
-                  ? `${historyTasks.length} tarefas registradas`
+                  ? `${filteredHistoryTasks.length} tarefas encontradas`
                   : `${checklists.length} checklists na sua lista`}
             </h2>
           </div>
@@ -1778,74 +1903,130 @@ function OperationScreen({
         ) : filter === "Histórico" ? (
           <div className="space-y-3">
             <label className="block">
-              <span className="field-label">Filtrar por status</span>
-              <select
-                value={historyStatus}
-                onChange={(event) => {
-                  const selected =
-                    event.target.value === "todos"
-                      ? "todos"
-                      : operationTaskStatuses.find(
-                          (status) => status.value === event.target.value,
-                        )?.value
-                  if (selected) setHistoryStatus(selected)
-                }}
+              <span className="field-label">Buscar por texto</span>
+              <input
+                type="search"
+                value={historySearch}
+                onChange={(event) => setHistorySearch(event.target.value)}
+                placeholder="Tarefa, imóvel, executor..."
                 className="w-full rounded-2xl border border-[#dfded7] bg-white px-4 py-3 text-xs font-bold outline-none focus:border-[#34705d]"
-              >
-                <option value="todos">Todos os status</option>
-                {operationTaskStatuses
-                  .filter((status) => !isTaskPending(status.value))
-                  .map((status) => (
-                    <option key={status.value} value={status.value}>
-                      {status.label}
-                    </option>
-                  ))}
-              </select>
+              />
             </label>
-            {historyTasks.map((task) => {
-                const status = operationTaskStatuses.find(
-                  (item) => item.value === task.status,
-                )
-                return (
-                  <button
-                    key={task.id}
-                    type="button"
-                    onClick={() => setSelectedHistoryTask(task)}
-                    aria-label={`Ver detalhes da tarefa ${task.name}`}
-                    className="w-full rounded-[20px] border border-[#ebe9e1] bg-white p-4 text-left transition hover:border-[#cbd9ce] focus:outline-none focus:ring-2 focus:ring-[#34705d]"
+            <div className="space-y-3 rounded-2xl bg-white p-4">
+              <label className="flex items-center gap-2 text-xs font-bold text-[#59645f]">
+                <input
+                  type="checkbox"
+                  checked={filterHistoryByMonth}
+                  onChange={(event) =>
+                    setFilterHistoryByMonth(event.target.checked)
+                  }
+                  disabled={!historyMonths.length}
+                  className="accent-[#34705d]"
+                />
+                Filtrar por mês
+              </label>
+              {filterHistoryByMonth && (
+                <label className="block">
+                  <span className="field-label">Mês</span>
+                  <select
+                    value={selectedHistoryMonth}
+                    onChange={(event) =>
+                      setSelectedHistoryMonth(event.target.value)
+                    }
+                    className="w-full rounded-2xl border border-[#dfded7] bg-white px-4 py-3 text-xs font-bold capitalize outline-none focus:border-[#34705d]"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <h3 className="text-sm font-extrabold text-[#20352f]">
-                        {task.name}
-                      </h3>
-                      <span className="shrink-0 rounded-full bg-[#edf4ef] px-2.5 py-1 text-[9px] font-extrabold text-[#34705d]">
-                        {status?.label || task.status}
-                      </span>
-                    </div>
-                    <p className="mt-2 text-xs font-semibold text-[#64706a]">
-                      Imóvel: {task.property_name}
-                    </p>
-                    <p className="mt-1 text-[10px] font-semibold text-[#89938d]">
-                      Data de fim:{" "}
-                      {task.end_at
-                        ? new Date(task.end_at).toLocaleString("pt-BR", {
-                            day: "2-digit",
-                            month: "2-digit",
-                            year: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })
-                        : "Não definida"}
-                    </p>
-                    <p className="mt-3 text-[10px] font-extrabold text-[#34705d]">
-                      Ver todos os dados
-                    </p>
-                  </button>
-                )
-              })}
-            {!historyTasks.length && (
+                    <option value="">Todos os meses</option>
+                    {historyMonths.map((month) => (
+                      <option key={month} value={month}>
+                        {formatHistoryMonth(month)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="flex items-center gap-2 text-xs font-bold text-[#59645f]">
+                <input
+                  type="checkbox"
+                  checked={filterHistoryByExecutor}
+                  onChange={(event) =>
+                    setFilterHistoryByExecutor(event.target.checked)
+                  }
+                  disabled={!historyExecutors.length}
+                  className="accent-[#34705d]"
+                />
+                Filtrar por executor
+              </label>
+              {filterHistoryByExecutor && (
+                <label className="block">
+                  <span className="field-label">Executor</span>
+                  <select
+                    value={selectedHistoryExecutor}
+                    onChange={(event) =>
+                      setSelectedHistoryExecutor(event.target.value)
+                    }
+                    className="w-full rounded-2xl border border-[#dfded7] bg-white px-4 py-3 text-xs font-bold outline-none focus:border-[#34705d]"
+                  >
+                    <option value="">Todos os executores</option>
+                    {historyExecutors.map((executor) => (
+                      <option
+                        key={`${executor.executor_type}:${executor.executor_id}`}
+                        value={`${executor.executor_type}:${executor.executor_id}`}
+                      >
+                        {executor.executor_name} ·{" "}
+                        {executor.executor_type === "administrator"
+                          ? "Administrador"
+                          : "Prestador de serviços"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            {filteredHistoryTasks.map((task) => {
+              const status = operationTaskStatuses.find(
+                (item) => item.value === task.status,
+              )
+              const historyDate = task.end_at || task.start_at
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => setSelectedHistoryTask(task)}
+                  aria-label={`Ver detalhes da tarefa ${task.name}`}
+                  className="w-full rounded-[20px] border border-[#ebe9e1] bg-white p-4 text-left transition hover:border-[#cbd9ce] focus:outline-none focus:ring-2 focus:ring-[#34705d]"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="text-sm font-extrabold text-[#20352f]">
+                      {task.name}
+                    </h3>
+                    <span className="shrink-0 rounded-full bg-[#edf4ef] px-2.5 py-1 text-[9px] font-extrabold text-[#34705d]">
+                      {status?.label || task.status}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs font-semibold text-[#64706a]">
+                    Imóvel: {task.property_name}
+                  </p>
+                  <p className="mt-1 text-[10px] font-semibold text-[#89938d]">
+                    Data:{" "}
+                    {historyDate
+                      ? new Date(historyDate).toLocaleString("pt-BR", {
+                          day: "2-digit",
+                          month: "2-digit",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : "Não definida"}
+                  </p>
+                  <p className="mt-3 text-[10px] font-extrabold text-[#34705d]">
+                    Ver todos os dados
+                  </p>
+                </button>
+              )
+            })}
+            {!filteredHistoryTasks.length && (
               <p className="rounded-2xl border border-[#ebe9e1] bg-white p-4 text-xs font-semibold text-[#89918d]">
-                Nenhuma tarefa encontrada para esse status.
+                Nenhuma tarefa encontrada com esses filtros.
               </p>
             )}
           </div>
@@ -1947,19 +2128,13 @@ function OperationScreen({
           </div>
         )}
         <div className="mt-7 rounded-[24px] bg-[#173e37] p-5 text-white">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10">
-                <Icon name="clipboard" />
-              </div>
-              <div>
-                <p className="text-sm font-extrabold">Fluxo automatizado</p>
-                <p className="text-[10px] font-semibold text-white/55">
-                  Da reserva à aprovação do serviço
-                </p>
-              </div>
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10">
+              <Icon name="clipboard" />
             </div>
-            <Icon name="chevron" size={18} />
+            <p className="text-[11px] font-semibold leading-relaxed text-white/80">
+              {operationMessage}
+            </p>
           </div>
         </div>
       </>
@@ -2234,8 +2409,6 @@ function OperationTaskCard({
   const statusLabel =
     operationTaskStatuses.find((status) => status.value === task.status)?.label ??
     task.status
-  const administratorLocked =
-    task.provider_started || task.status !== "iniciar"
   const checklistItemCount = task.checklists.reduce(
     (total, checklist) => total + checklist.items.length,
     0,
@@ -2260,16 +2433,14 @@ function OperationTaskCard({
           <button
             type="button"
             onClick={onEdit}
-            disabled={administratorLocked}
-            className="rounded-full border border-[#dfe2db] px-3 py-1.5 text-[10px] font-extrabold text-[#34705d] disabled:cursor-not-allowed disabled:bg-[#f0eee7] disabled:text-[#827b70]"
+            className="rounded-full border border-[#dfe2db] px-3 py-1.5 text-[10px] font-extrabold text-[#34705d]"
           >
             Editar
           </button>
           <button
             type="button"
             onClick={() => void remove()}
-            disabled={administratorLocked}
-            className="rounded-full border border-[#f0d7d0] px-3 py-1.5 text-[10px] font-extrabold text-[#a84734] disabled:cursor-not-allowed disabled:bg-[#f0eee7] disabled:text-[#827b70]"
+            className="rounded-full border border-[#f0d7d0] px-3 py-1.5 text-[10px] font-extrabold text-[#a84734]"
           >
             Excluir
           </button>
@@ -2321,23 +2492,17 @@ function OperationTaskCard({
           </div>
         </div>
       )}
-      {administratorLocked && (
-        <p className="mt-3 rounded-xl bg-[#fff4e8] px-3 py-2 text-[10px] font-extrabold text-[#9b612b]">
-          Tarefa iniciada. Edição e alterações administrativas estão bloqueadas.
-        </p>
-      )}
       <label className="mt-4 block">
         <span className="field-label">Status · {statusLabel}</span>
         <select
           value={task.status}
-          disabled={administratorLocked}
           onChange={(event) => {
             const nextStatus = operationTaskStatuses.find(
               (status) => status.value === event.currentTarget.value,
             )?.value
             if (nextStatus) onStatus(task.id, nextStatus)
           }}
-          className="w-full rounded-2xl border border-[#dfded7] bg-white px-4 py-3 text-xs font-bold outline-none focus:border-[#34705d] disabled:cursor-not-allowed disabled:bg-[#f0eee7] disabled:text-[#827b70]"
+          className="w-full rounded-2xl border border-[#dfded7] bg-white px-4 py-3 text-xs font-bold outline-none focus:border-[#34705d]"
         >
           {operationTaskStatuses.map((status) => (
             <option key={status.value} value={status.value}>
@@ -2363,11 +2528,10 @@ function OperationTaskCard({
                       <input
                         type="checkbox"
                         checked={item.done}
-                        disabled={administratorLocked}
                         onChange={(event) =>
                           void toggleItem(item.id, event.currentTarget.checked)
                         }
-                        className="mt-0.5 accent-[#34705d] disabled:cursor-not-allowed"
+                        className="mt-0.5 accent-[#34705d]"
                       />
                       <span className={item.done ? "line-through opacity-60" : ""}>
                         {item.title}
