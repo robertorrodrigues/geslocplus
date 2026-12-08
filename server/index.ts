@@ -770,6 +770,57 @@ async function syncTaskChecklists(
   }
 }
 
+async function createProviderTaskNotifications(
+  taskId: string,
+  providerId: string,
+  client: PoolClient,
+) {
+  const result = await client.query(
+    `SELECT r.id::text AS rule_id, t.nome AS title,
+            r.notification_text, u.id::text AS recipient_user_id,
+            coalesce(im.nome, 'Imóvel') AS property_name,
+            to_char(
+              CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo',
+              'DD/MM/YYYY'
+            ) AS created_at
+     FROM platform_notification_rules r
+     JOIN tarefas_operacao t
+       ON t.id = $1 AND t.executor_tipo = 'provider'
+         AND t.executor_prestador_id = $2
+     JOIN imoveis im ON im.id = t.imovel_id
+     JOIN usuarios u
+       ON u.tipo_pessoa = 'prestador_servico'
+         AND u.pessoa_id = t.executor_prestador_id
+     WHERE r.status = 'active'
+       AND r.event = 'task_created'
+       AND r.recipient = 'task_executor'
+       AND 'system' = ANY(r.channels)`,
+    [taskId, providerId],
+  )
+
+  for (const notification of result.rows) {
+    const message = notification.notification_text
+      .replaceAll("{{property}}", notification.property_name)
+      .replaceAll("{{task}}", notification.title)
+      .replaceAll("{{createdAt}}", notification.created_at)
+
+    await client.query(
+      `INSERT INTO platform_user_notifications (
+         rule_id, recipient_user_id, task_id, title, message
+       )
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (rule_id, recipient_user_id, task_id) DO NOTHING`,
+      [
+        notification.rule_id,
+        notification.recipient_user_id,
+        taskId,
+        notification.title,
+        message,
+      ],
+    )
+  }
+}
+
 const checklistSchema = z.object({
   title: z.string().trim().min(2).max(160),
 
@@ -779,6 +830,19 @@ const checklistSchema = z.object({
 const platformChecklistSchema = z.object({
   title: z.string().trim().min(2).max(160),
   items: z.array(z.string().trim().min(1).max(160)).min(1).max(50),
+})
+
+const platformNotificationSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  sender: z.enum(["administrator", "system"]),
+  recipient: z.enum(["task_executor", "property_administrator"]),
+  channels: z
+    .array(z.enum(["email", "whatsapp", "sms", "system"]))
+    .min(1)
+    .max(4),
+  text: z.string().trim().min(1).max(2000),
+  event: z.enum(["task_created"]),
+  status: z.enum(["active", "inactive", "blocked"]),
 })
 
 app.use(express.json({ limit: "7mb" }))
@@ -1508,6 +1572,118 @@ app.post(
     } finally {
       client.release()
     }
+  }),
+)
+
+app.get(
+  "/api/platform/notifications",
+  authRequired,
+  platformAdminRequired,
+  asyncRoute(async (_req, res) => {
+    const result = await pool.query(
+      `SELECT id::text AS id, name, sender, recipient, channels,
+              notification_text AS text, event, status
+       FROM platform_notification_rules
+       ORDER BY created_at DESC, id DESC`,
+    )
+    res.json({ notifications: result.rows })
+  }),
+)
+
+app.post(
+  "/api/platform/notifications",
+  authRequired,
+  platformAdminRequired,
+  asyncRoute(async (req, res) => {
+    const parsed = platformNotificationSchema.safeParse(req.body)
+    if (!parsed.success) {
+      throw new ApiError(
+        400,
+        "Confira os dados da configuração de notificação.",
+      )
+    }
+    const { name, sender, recipient, channels, text, event, status } =
+      parsed.data
+    const result = await pool.query(
+      `INSERT INTO platform_notification_rules (
+         name, sender, recipient, channels, notification_text, event, status
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id::text AS id`,
+      [name, sender, recipient, channels, text, event, status],
+    )
+    res.status(201).json({ id: result.rows[0].id })
+  }),
+)
+
+app.patch(
+  "/api/platform/notifications/:id",
+  authRequired,
+  platformAdminRequired,
+  asyncRoute(async (req, res) => {
+    const id = positiveId.safeParse(req.params.id)
+    const parsed = platformNotificationSchema.safeParse(req.body)
+    if (!id.success) throw new ApiError(400, "Identificador inválido.")
+    if (!parsed.success) {
+      throw new ApiError(
+        400,
+        "Confira os dados da configuração de notificação.",
+      )
+    }
+    const { name, sender, recipient, channels, text, event, status } =
+      parsed.data
+    const result = await pool.query(
+      `UPDATE platform_notification_rules
+       SET name = $1, sender = $2, recipient = $3, channels = $4,
+           notification_text = $5, event = $6, status = $7,
+           updated_at = now()
+       WHERE id = $8
+       RETURNING id::text AS id`,
+      [name, sender, recipient, channels, text, event, status, id.data],
+    )
+    if (!result.rowCount) {
+      throw new ApiError(404, "Configuração de notificação não encontrada.")
+    }
+    res.status(204).end()
+  }),
+)
+
+app.get(
+  "/api/provider/notifications",
+  authRequired,
+  providerRequired,
+  asyncRoute(async (req, res) => {
+    const result = await pool.query(
+      `SELECT id::text AS id, title, message, created_at, read_at
+       FROM platform_user_notifications
+       WHERE recipient_user_id = $1
+       ORDER BY created_at DESC, id DESC
+       LIMIT 100`,
+      [req.user!.userId],
+    )
+    res.json({ notifications: result.rows })
+  }),
+)
+
+app.patch(
+  "/api/provider/notifications/:id/read",
+  authRequired,
+  providerRequired,
+  asyncRoute(async (req, res) => {
+    const id = positiveId.safeParse(req.params.id)
+    if (!id.success) throw new ApiError(400, "Identificador inválido.")
+
+    const result = await pool.query(
+      `UPDATE platform_user_notifications
+       SET read_at = coalesce(read_at, now())
+       WHERE id = $1 AND recipient_user_id = $2
+       RETURNING id::text AS id, read_at`,
+      [id.data, req.user!.userId],
+    )
+    if (!result.rowCount) {
+      throw new ApiError(404, "Notificação não encontrada.")
+    }
+    res.json({ notification: result.rows[0] })
   }),
 )
 
@@ -3129,6 +3305,13 @@ app.post(
         parsed.data.checklistIds,
         client,
       )
+      if (parsed.data.executorType === "provider") {
+        await createProviderTaskNotifications(
+          task.rows[0].id,
+          parsed.data.executorId,
+          client,
+        )
+      }
       await client.query("COMMIT")
       res.status(201).json({ id: task.rows[0].id })
     } catch (error) {
@@ -3500,7 +3683,7 @@ app.get(
         [req.user!.userId],
       ),
       pool.query(
-      `SELECT c.id::text AS id, c.titulo AS title, c.status, c.descricao AS description,
+        `SELECT c.id::text AS id, c.titulo AS title, c.status, c.descricao AS description,
               c.tipo AS type,
               coalesce((
                 SELECT json_agg(json_build_object(

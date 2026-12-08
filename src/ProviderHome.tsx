@@ -33,6 +33,14 @@ type ProviderTask = {
   }[]
 }
 
+type ProviderNotification = {
+  id: string
+  title: string
+  message: string
+  created_at: string
+  read_at: string | null
+}
+
 const taskStatuses: { value: TaskStatus; label: string }[] = [
   { value: "iniciar", label: "Iniciar" },
   { value: "em_andamento", label: "Em andamento" },
@@ -75,9 +83,17 @@ export default function ProviderHome({
   const [updating, setUpdating] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
+  const [notifications, setNotifications] = useState<ProviderNotification[]>([])
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [notificationsLoading, setNotificationsLoading] = useState(false)
+  const [notificationsError, setNotificationsError] = useState("")
+  const [updatingNotificationId, setUpdatingNotificationId] = useState("")
   const [savedMessage, setSavedMessage] = useState("")
   const [error, setError] = useState("")
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null
+  const unreadNotificationCount = notifications.filter(
+    (notification) => !notification.read_at,
+  ).length
 
   async function loadTasks() {
     setError("")
@@ -95,9 +111,56 @@ export default function ProviderHome({
     }
   }
 
+  async function loadNotifications() {
+    setNotificationsLoading(true)
+    setNotificationsError("")
+    try {
+      const result = await api<{ notifications: ProviderNotification[] }>(
+        "/provider/notifications",
+      )
+      setNotifications(result.notifications)
+    } catch (reason) {
+      setNotificationsError(
+        reason instanceof Error
+          ? reason.message
+          : "Não foi possível carregar suas notificações.",
+      )
+    } finally {
+      setNotificationsLoading(false)
+    }
+  }
+
   useEffect(() => {
     void loadTasks()
+    void loadNotifications()
   }, [])
+
+  async function markNotificationRead(notificationId: string) {
+    setUpdatingNotificationId(notificationId)
+    setNotificationsError("")
+    try {
+      const result = await api<{
+        notification: { id: string; read_at: string }
+      }>(`/provider/notifications/${encodeURIComponent(notificationId)}/read`, {
+        method: "PATCH",
+      })
+      setNotifications((current) =>
+        current.map((notification) =>
+          notification.id === notificationId
+            ? { ...notification, read_at: result.notification.read_at }
+            : notification,
+        ),
+      )
+    } catch (reason) {
+      setNotificationsError(
+        reason instanceof Error
+          ? reason.message
+          : "Não foi possível atualizar a notificação.",
+      )
+    } finally {
+      setUpdatingNotificationId("")
+    }
+  }
 
   async function updateStatus(taskId: string, status: TaskStatus) {
     setUpdating(true)
@@ -249,6 +312,134 @@ export default function ProviderHome({
                 Voltar
               </button>
             )}
+            <div className="relative">
+              <button
+                type="button"
+                aria-label={`Notificações${
+                  unreadNotificationCount
+                    ? `, ${unreadNotificationCount} não lidas`
+                    : ""
+                }`}
+                aria-expanded={notificationsOpen}
+                onClick={() => {
+                  const willOpen = !notificationsOpen
+                  setNotificationsOpen(willOpen)
+                  if (willOpen) void loadNotifications()
+                }}
+                className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-[#dfe2db] bg-white text-[#34705d] transition hover:bg-[#f1f5f1]"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  className="h-5 w-5"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"
+                  />
+                </svg>
+                {unreadNotificationCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#d7624c] px-1 text-[9px] font-extrabold text-white"
+                  >
+                    {unreadNotificationCount > 9
+                      ? "9+"
+                      : unreadNotificationCount}
+                  </span>
+                )}
+              </button>
+              {notificationsOpen && (
+                <section
+                  aria-label="Notificações recebidas"
+                  className="absolute right-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2.5rem)] overflow-hidden rounded-[20px] border border-[#e1e4dc] bg-white shadow-[0_16px_40px_rgba(22,35,33,.18)]"
+                >
+                  <header className="flex items-center justify-between border-b border-[#eceee9] px-4 py-3">
+                    <h2 className="text-sm font-extrabold text-[#20352f]">
+                      Notificações
+                    </h2>
+                    <button
+                      type="button"
+                      aria-label="Fechar notificações"
+                      onClick={() => setNotificationsOpen(false)}
+                      className="rounded-lg px-2 py-1 text-xs font-extrabold text-[#78817c] hover:bg-[#f5f6f2]"
+                    >
+                      Fechar
+                    </button>
+                  </header>
+                  {notificationsError && (
+                    <div
+                      role="alert"
+                      className="border-b border-[#f1c8bd] bg-[#fff1ec] px-4 py-3 text-xs font-semibold text-[#a84734]"
+                    >
+                      <p>{notificationsError}</p>
+                      <button
+                        type="button"
+                        onClick={() => void loadNotifications()}
+                        className="mt-1 font-extrabold underline"
+                      >
+                        Tentar novamente
+                      </button>
+                    </div>
+                  )}
+                  {notificationsLoading ? (
+                    <p className="px-4 py-6 text-center text-xs font-semibold text-[#89938d]">
+                      Carregando notificações...
+                    </p>
+                  ) : notifications.length ? (
+                    <div className="max-h-[min(60vh,26rem)] overflow-y-auto">
+                      {notifications.map((notification) => (
+                        <article
+                          key={notification.id}
+                          className={`border-b border-[#eef0ea] px-4 py-3 last:border-b-0 ${
+                            notification.read_at ? "bg-white" : "bg-[#f5f9f5]"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <h3 className="break-words text-xs font-extrabold text-[#25342e]">
+                                {notification.title}
+                              </h3>
+                              <p className="mt-1 break-words text-xs leading-5 text-[#65726c]">
+                                {notification.message}
+                              </p>
+                              <p className="mt-2 text-[10px] font-semibold text-[#89938d]">
+                                {formatDate(notification.created_at)}
+                              </p>
+                            </div>
+                            {!notification.read_at && (
+                              <button
+                                type="button"
+                                aria-label={`Marcar como lida: ${notification.title}`}
+                                onClick={() =>
+                                  void markNotificationRead(notification.id)
+                                }
+                                disabled={
+                                  updatingNotificationId === notification.id
+                                }
+                                className="shrink-0 rounded-lg px-2 py-1 text-[10px] font-extrabold text-[#34705d] hover:bg-[#eaf2eb] disabled:opacity-50"
+                              >
+                                {updatingNotificationId === notification.id
+                                  ? "Salvando..."
+                                  : "Lida"}
+                              </button>
+                            )}
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="px-4 py-7 text-center text-xs font-semibold text-[#89938d]">
+                      Você ainda não recebeu notificações.
+                    </p>
+                  )}
+                </section>
+              )}
+            </div>
             <button
               type="button"
               onClick={onLogout}
